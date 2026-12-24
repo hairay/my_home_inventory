@@ -15,7 +15,8 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
+        // Application ID 已於專案建立時指定（對應 docs/PRD_v1.3.md 與
+        // README 的 com.hairay.my_home_inventory，無需範本式再指定）。
         applicationId = "com.hairay.my_home_inventory"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
@@ -31,8 +32,8 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
+            // Release 目前沿用 debug signing，僅供本機 flutter run --release
+            // 驗證；正式發布前必須改為正式的 signingConfig。
             signingConfig = signingConfigs.getByName("debug")
         }
     }
