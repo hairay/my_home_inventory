@@ -228,28 +228,11 @@ void main() {
           );
           final isPrimaryKey = table.$primaryKey.contains(driftColumn);
 
-          // SQLite quirk: a non-INTEGER PRIMARY KEY does not imply NOT NULL,
-          // so `id TEXT PRIMARY KEY` reports notnull = 0. Drift models ids as
-          // required, which is stricter than the physical column; only such
-          // primary key columns may legitimately show this difference.
-          final driftRequiresValue = !driftColumn.$nullable;
-          final storedRequiresValue = row.read<int>('notnull') == 1;
-          if (driftRequiresValue && !storedRequiresValue) {
-            expect(
-              isPrimaryKey,
-              isTrue,
-              reason:
-                  '$name.$columnName reports notnull = 0 while drift '
-                  'requires a value; only TEXT PRIMARY KEY columns may do '
-                  'this (SQLite quirk)',
-            );
-          } else {
-            expect(
-              driftRequiresValue,
-              storedRequiresValue,
-              reason: 'NOT NULL mismatch on $name.$columnName',
-            );
-          }
+          expect(
+            !driftColumn.$nullable,
+            row.read<int>('notnull') == 1,
+            reason: 'NOT NULL mismatch on $name.$columnName',
+          );
           expect(
             row.read<int>('pk') > 0,
             isPrimaryKey,
@@ -816,6 +799,54 @@ void main() {
           .customSelect("SELECT quantity FROM item_lots WHERE id = 'lot1'")
           .getSingle();
       expect(quantity.read<double>('quantity'), 1);
+    });
+  });
+
+  group('TEXT 主鍵 NOT NULL', () {
+    test('9 張單欄 TEXT 主鍵表寫入 NULL 主鍵應被 NOT NULL 拒絕', () async {
+      final db = createTestDatabase();
+      // 外鍵相依的前置資料：nodes -> items -> item_lots。
+      await _insertSpace(db);
+      await _insertContainer(db);
+      await _insertItem(db);
+
+      final insertsWithNullKey = <String, String>{
+        'nodes':
+            "INSERT INTO nodes (id, name, node_type, template_type, material_path, updated_at)"
+            " VALUES (NULL, 'x', 'CONTAINER', 'CUSTOM', '/space1/nullpk/', 1)",
+        'items':
+            "INSERT INTO items (id, node_id, name, updated_at)"
+            " VALUES (NULL, 'box1', 'x', 1)",
+        'item_lots':
+            "INSERT INTO item_lots (id, item_id, updated_at)"
+            " VALUES (NULL, 'item1', 1)",
+        'inventory_logs':
+            "INSERT INTO inventory_logs (id, item_id, action_type, created_at)"
+            " VALUES (NULL, 'item1', 'CREATE', 1)",
+        'media':
+            "INSERT INTO media (id, item_id, file_path, media_type, created_at, updated_at)"
+            " VALUES (NULL, 'item1', 'photos/p.jpg', 'IMAGE', 1, 1)",
+        'identifiers':
+            "INSERT INTO identifiers (id, target_type, target_id, kind, code_value, created_at, updated_at)"
+            " VALUES (NULL, 'NODE', 'space1', 'QR', 'NULLPK', 1, 1)",
+        'barcode_cache':
+            "INSERT INTO barcode_cache (barcode, product_name, source, updated_at)"
+            " VALUES (NULL, 'x', 'USER', 1)",
+        'tags':
+            "INSERT INTO tags (id, name, updated_at)"
+            " VALUES (NULL, 'x', 1)",
+        'saved_filters':
+            "INSERT INTO saved_filters (id, name, filter_json, created_at, updated_at)"
+            " VALUES (NULL, 'x', '{}', 1, 1)",
+      };
+
+      for (final entry in insertsWithNullKey.entries) {
+        await expectLater(
+          db.customStatement(entry.value),
+          _rejects(),
+          reason: 'NULL primary key on ${entry.key} should be rejected',
+        );
+      }
     });
   });
 }

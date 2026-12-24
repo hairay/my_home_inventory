@@ -30,7 +30,7 @@ PRAGMA busy_timeout = 5000;
 --   - material_path 格式固定為 '/<id1>/<id2>/'（含頭尾斜線，利於前綴匹配）
 -- ============================================================================
 CREATE TABLE nodes (
-  id TEXT PRIMARY KEY,
+  id TEXT PRIMARY KEY NOT NULL,
   parent_id TEXT REFERENCES nodes(id) ON DELETE RESTRICT,
   name TEXT NOT NULL,
   node_type TEXT NOT NULL CHECK (node_type IN ('SPACE', 'CONTAINER')),
@@ -55,7 +55,7 @@ CREATE INDEX idx_nodes_delete_batch ON nodes(delete_batch_id) WHERE delete_batch
 -- 2. items：品項主表（描述「是什麼、放哪裡」，不直接存單一數量/到期日）
 -- ============================================================================
 CREATE TABLE items (
-  id TEXT PRIMARY KEY,
+  id TEXT PRIMARY KEY NOT NULL,
   node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE RESTRICT,
   name TEXT NOT NULL,
   barcode TEXT,
@@ -84,7 +84,7 @@ CREATE INDEX idx_items_delete_batch ON items(delete_batch_id) WHERE delete_batch
 -- 3. item_lots：批次表（同一品項的多筆數量、單價與不同到期日）
 -- ============================================================================
 CREATE TABLE item_lots (
-  id TEXT PRIMARY KEY,
+  id TEXT PRIMARY KEY NOT NULL,
   item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
   quantity REAL NOT NULL DEFAULT 1 CHECK (quantity >= 0),
   price REAL CHECK (price IS NULL OR price >= 0),
@@ -104,7 +104,7 @@ CREATE INDEX idx_lots_expiry ON item_lots(expiry_date) WHERE expiry_date IS NOT 
 -- 4. inventory_logs：物品異動稽核紀錄
 -- ============================================================================
 CREATE TABLE inventory_logs (
-  id TEXT PRIMARY KEY,
+  id TEXT PRIMARY KEY NOT NULL,
   item_id TEXT NOT NULL,
   lot_id TEXT,
   action_type TEXT NOT NULL CHECK (
@@ -123,7 +123,7 @@ CREATE INDEX idx_logs_item_time ON inventory_logs(item_id, created_at DESC);
 -- 5. media：照片與附件（含軟刪除，供 30 天後清理實體檔案）
 -- ============================================================================
 CREATE TABLE media (
-  id TEXT PRIMARY KEY,
+  id TEXT PRIMARY KEY NOT NULL,
   item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
   file_path TEXT NOT NULL,               -- 相對於 App 私有目錄
   thumb_path TEXT,
@@ -144,7 +144,7 @@ CREATE INDEX idx_media_deleted ON media(deleted_at) WHERE deleted_at IS NOT NULL
 -- 注意：target_type/target_id 為多型關聯，必須在 Repository 層驗證目標存在性
 -- ============================================================================
 CREATE TABLE identifiers (
-  id TEXT PRIMARY KEY,
+  id TEXT PRIMARY KEY NOT NULL,
   target_type TEXT NOT NULL CHECK (target_type IN ('NODE', 'ITEM')),
   target_id TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('QR', 'NFC_UID')),
@@ -160,7 +160,7 @@ CREATE INDEX idx_identifiers_target ON identifiers(target_type, target_id) WHERE
 -- 7. barcode_cache：個人條碼快取（離線優先）
 -- ============================================================================
 CREATE TABLE barcode_cache (
-  barcode TEXT PRIMARY KEY,
+  barcode TEXT PRIMARY KEY NOT NULL,
   product_name TEXT NOT NULL,
   brand TEXT,
   default_category TEXT,
@@ -173,7 +173,7 @@ CREATE TABLE barcode_cache (
 -- 8. tags & item_tags：標籤與多對多關聯
 -- ============================================================================
 CREATE TABLE tags (
-  id TEXT PRIMARY KEY,
+  id TEXT PRIMARY KEY NOT NULL,
   name TEXT NOT NULL,
   color_hex TEXT,
   updated_at INTEGER NOT NULL,
@@ -193,7 +193,7 @@ CREATE TABLE item_tags (
 -- 9. saved_filters：已儲存篩選器（Phase 3）
 -- ============================================================================
 CREATE TABLE saved_filters (
-  id TEXT PRIMARY KEY,
+  id TEXT PRIMARY KEY NOT NULL,
   name TEXT NOT NULL,
   filter_json TEXT NOT NULL,
   sort_order INTEGER NOT NULL DEFAULT 0,
