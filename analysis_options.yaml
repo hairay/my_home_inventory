@@ -5,6 +5,10 @@ analyzer:
     strict-casts: true
     strict-inference: true
     strict-raw-types: true
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
   errors:
     todo: warning
     empty_catches: error
