@@ -1,10 +1,13 @@
+import '../../constants.dart';
+
 /// Search query routing for the two-tier search strategy
 /// (DATABASE_DESIGN.md §3.2).
 ///
 /// The FTS5 `trigram` tokenizer cannot answer 1–2 character queries, so short
 /// queries are routed to a `LIKE` fallback. The threshold counts Unicode
 /// runes (not UTF-16 code units), so CJK text and emoji are measured by user
-/// perceived characters.
+/// perceived characters. The threshold itself lives in
+/// `kMinTrigramQueryLength` (core/constants.dart).
 enum SearchRoute {
   /// Empty (or whitespace-only) query: no search should run.
   none,
@@ -25,7 +28,9 @@ SearchRoute routeFor(String rawQuery) {
   if (trimmed.isEmpty) {
     return SearchRoute.none;
   }
-  return trimmed.runes.length >= 3 ? SearchRoute.ftsTrigram : SearchRoute.like;
+  return trimmed.runes.length >= kMinTrigramQueryLength
+      ? SearchRoute.ftsTrigram
+      : SearchRoute.like;
 }
 
 /// Escapes [query] into a literal FTS5 phrase: wrapped in double quotes with

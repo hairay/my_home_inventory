@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import 'package:my_home_inventory/core/constants.dart';
 import 'package:my_home_inventory/core/database/app_database.dart';
 import 'package:my_home_inventory/core/database/fts/fts_sync.dart' as fts;
 import 'package:my_home_inventory/core/database/fts/search_query_router.dart';
@@ -14,8 +15,8 @@ class DriftSearchRepository implements SearchRepository {
 
   final AppDatabase _db;
 
-  /// Result cap shared by both routes.
-  static const int _limit = 100;
+  /// Result cap shared by both routes (core/constants.dart).
+  static const int _limit = kSearchResultLimit;
 
   @override
   Future<List<SearchHit>> search(String rawQuery) async {
