@@ -3,7 +3,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:my_home_inventory/core/database/app_database.dart';
 import 'package:my_home_inventory/core/database/fts/fts_sync.dart';
+import 'package:my_home_inventory/core/database/tables/enums.dart';
 import 'package:my_home_inventory/core/exceptions/domain_exceptions.dart';
+import 'package:my_home_inventory/features/items/data/drift_item_repository.dart';
+import 'package:my_home_inventory/features/spaces/data/drift_node_repository.dart';
 import 'package:my_home_inventory/features/trash/data/drift_trash_repository.dart';
 
 import '../../helpers/fixed_clock.dart';
@@ -14,6 +17,17 @@ final DateTime _restoreTime = DateTime.utc(2026, 1, 10, 9, 0);
 final int _deleteMillis = _deleteTime.millisecondsSinceEpoch;
 final int _restoreMillis = _restoreTime.millisecondsSinceEpoch;
 const int _seedTime = 1000;
+
+/// purge 測試的時間軸：T 為執行日，T−31/T−29 為軟刪除日。
+final DateTime _seedInstant = DateTime.utc(2026, 1, 1, 8, 0);
+final DateTime _purgeTime = DateTime.utc(2026, 3, 15, 8, 0);
+final DateTime _t31Time = _purgeTime.subtract(const Duration(days: 31));
+final DateTime _t29Time = _purgeTime.subtract(const Duration(days: 29));
+final int _t31Millis = _t31Time.millisecondsSinceEpoch;
+final int _t29Millis = _t29Time.millisecondsSinceEpoch;
+final int _cutoffMillis = _purgeTime
+    .subtract(const Duration(days: 30))
+    .millisecondsSinceEpoch;
 
 /// `_softState` 的封閉表集合；identifiers 沒有 delete_batch_id 欄位，
 /// 查詢時以 NULL 補位（見 [_softState]）。
@@ -167,6 +181,151 @@ Future<List<(String, String, String?)>> _logs(AppDatabase db) async {
         row.readNullable<String>('note'),
       ),
   ];
+}
+
+/// TC-BKP-02 的清理場景：
+/// * A（空間，作用中）→ C1（背景圖 backgrounds/c1.jpg）→ C2；
+/// * I1（A 下，含 lot-I1、m-I1、itag-I1、identifier id-I1）；
+/// * I2（A 下，含 m-I2）於 T−29 軟刪除；
+/// * I_live（A 下，含 m-live、itag-live、於 T−31 單獨軟刪除的 id-live-early）；
+/// * I3（C2 下，含 m-I3）隨 C1 子樹於 T−31 軟刪除。
+Future<void> _seedPurgeScenario(AppDatabase db) async {
+  await db.customStatement(
+    'INSERT INTO nodes (id, parent_id, name, node_type, template_type, '
+    "material_path, updated_at) VALUES ('A', NULL, '空間A', 'SPACE', 'CUSTOM', '/A/', ?)",
+    [_seedTime],
+  );
+  await db.customStatement(
+    'INSERT INTO nodes (id, parent_id, name, node_type, template_type, '
+    'material_path, background_image_path, updated_at) '
+    "VALUES ('C1', 'A', '整理箱C1', 'CONTAINER', 'CUSTOM', '/A/C1/', "
+    "'backgrounds/c1.jpg', ?)",
+    [_seedTime],
+  );
+  await db.customStatement(
+    'INSERT INTO nodes (id, parent_id, name, node_type, template_type, '
+    "material_path, updated_at) VALUES ('C2', 'C1', '內盒C2', 'CONTAINER', "
+    "'CUSTOM', '/A/C1/C2/', ?)",
+    [_seedTime],
+  );
+  for (final (id, nodeId, name) in [
+    ('I1', 'A', '鮮奶'),
+    ('I2', 'A', '手電筒'),
+    ('I_live', 'A', '雨傘'),
+    ('I3', 'C2', '相簿'),
+  ]) {
+    await db.customStatement(
+      'INSERT INTO items (id, node_id, name, updated_at) VALUES (?, ?, ?, ?)',
+      [id, nodeId, name, _seedTime],
+    );
+  }
+  await db.customStatement(
+    'INSERT INTO item_lots (id, item_id, quantity, updated_at) '
+    "VALUES ('lot-I1', 'I1', 1, ?)",
+    [_seedTime],
+  );
+  await db.customStatement(
+    'INSERT INTO media (id, item_id, file_path, thumb_path, media_type, '
+    "created_at, updated_at) VALUES ('m-I1', 'I1', 'photos/i1.jpg', "
+    "'thumbs/i1_s.jpg', 'IMAGE', ?, ?)",
+    [_seedTime, _seedTime],
+  );
+  await db.customStatement(
+    'INSERT INTO media (id, item_id, file_path, media_type, created_at, '
+    "updated_at) VALUES ('m-I2', 'I2', 'photos/i2.jpg', 'IMAGE', ?, ?)",
+    [_seedTime, _seedTime],
+  );
+  await db.customStatement(
+    'INSERT INTO media (id, item_id, file_path, media_type, created_at, '
+    "updated_at) VALUES ('m-live', 'I_live', 'photos/live.jpg', 'IMAGE', ?, ?)",
+    [_seedTime, _seedTime],
+  );
+  await db.customStatement(
+    'INSERT INTO media (id, item_id, file_path, media_type, created_at, '
+    "updated_at) VALUES ('m-I3', 'I3', 'photos/i3.jpg', 'IMAGE', ?, ?)",
+    [_seedTime, _seedTime],
+  );
+  await db.customStatement(
+    'INSERT INTO tags (id, name, updated_at) VALUES (?, ?, ?)',
+    ['T1', '生鮮', _seedTime],
+  );
+  await db.customStatement(
+    'INSERT INTO item_tags (item_id, tag_id, updated_at) VALUES (?, ?, ?)',
+    ['I1', 'T1', _seedTime],
+  );
+  await db.customStatement(
+    'INSERT INTO item_tags (item_id, tag_id, updated_at) VALUES (?, ?, ?)',
+    ['I_live', 'T1', _seedTime],
+  );
+  await db.customStatement(
+    'INSERT INTO identifiers (id, target_type, target_id, kind, code_value, '
+    "created_at, updated_at) VALUES ('id-I1', 'ITEM', 'I1', 'QR', "
+    "'MYHOME-I1', ?, ?)",
+    [_seedTime, _seedTime],
+  );
+  await db.customStatement(
+    'INSERT INTO identifiers (id, target_type, target_id, kind, code_value, '
+    "created_at, updated_at) VALUES ('id-live-early', 'ITEM', 'I_live', "
+    "'QR', 'MYHOME-LIVE', ?, ?)",
+    [_seedTime, _seedTime],
+  );
+  await rebuildItemsFts(db);
+}
+
+/// 讀取單一資料表的全部 id，排序後回傳（用於確認硬刪結果）。
+Future<List<String>> _ids(AppDatabase db, String tableName) async {
+  final rows = await db
+      .customSelect('SELECT id FROM $tableName ORDER BY id')
+      .get();
+  return rows.map((row) => row.read<String>('id')).toList();
+}
+
+/// item_tags 的 (item_id/tag_id → (deleted_at, updated_at))，無 id 欄位，
+/// 以組合鍵字串為索引。
+Future<Map<String, (int?, int)>> _itemTagState(AppDatabase db) async {
+  final rows = await db
+      .customSelect(
+        'SELECT item_id, tag_id, deleted_at, updated_at FROM item_tags '
+        'ORDER BY item_id, tag_id',
+      )
+      .get();
+  return {
+    for (final row in rows)
+      '${row.read<String>('item_id')}/${row.read<String>('tag_id')}': (
+        row.readNullable<int>('deleted_at'),
+        row.read<int>('updated_at'),
+      ),
+  };
+}
+
+/// tags 的 (id → (deleted_at, updated_at))。
+Future<Map<String, (int?, int)>> _tagState(AppDatabase db) async {
+  final rows = await db
+      .customSelect('SELECT id, deleted_at, updated_at FROM tags ORDER BY id')
+      .get();
+  return {
+    for (final row in rows)
+      row.read<String>('id'): (
+        row.readNullable<int>('deleted_at'),
+        row.read<int>('updated_at'),
+      ),
+  };
+}
+
+/// 全部軟刪除表＋tags／item_tags＋FTS＋logs 的完整快照，
+/// 用於「DB 完全不變」斷言。
+Future<Map<String, Object>> _fullState(AppDatabase db) async {
+  return {
+    'nodes': await _softState(db, SoftStateTable.nodes),
+    'items': await _softState(db, SoftStateTable.items),
+    'lots': await _softState(db, SoftStateTable.itemLots),
+    'media': await _softState(db, SoftStateTable.media),
+    'identifiers': await _identifierState(db),
+    'tags': await _tagState(db),
+    'item_tags': await _itemTagState(db),
+    'fts': await _ftsItemIds(db),
+    'logs': await _logs(db),
+  };
 }
 
 void main() {
@@ -390,6 +549,397 @@ void main() {
         repo.softDeleteSubtree('B'),
         throwsA(isA<EntityNotFoundException>()),
       );
+    });
+  });
+
+  group('softDeleteItem', () {
+    test(
+      'item、lots、media、identifiers（ITEM）同批標記；SOFT_DELETE log；FTS 消失；無關資料不動',
+      () async {
+        final db = createTestDatabase();
+        await _seedTree(db);
+        final repo = DriftTrashRepository(db, clock: FixedClock(_deleteTime));
+
+        final result = await repo.softDeleteItem('i1');
+
+        expect(result.batchId, isNotEmpty);
+        expect(result.deletedAt, _deleteMillis);
+        expect(result.nodeCount, 0);
+        expect(result.itemCount, 1);
+
+        // item 同批標記；i2/i3 不動。
+        final itemState = await _softState(db, SoftStateTable.items);
+        expect(itemState['i1'], (_deleteMillis, result.batchId, _deleteMillis));
+        expect(itemState['i2'], (null, null, _seedTime));
+        expect(itemState['i3'], (null, null, _seedTime));
+
+        // i1 的作用中 lots 同批標記。
+        final lotState = await _softState(db, SoftStateTable.itemLots);
+        expect(lotState['lot1'], (
+          _deleteMillis,
+          result.batchId,
+          _deleteMillis,
+        ));
+        expect(lotState['lot2'], (
+          _deleteMillis,
+          result.batchId,
+          _deleteMillis,
+        ));
+
+        // 節點與 i2 的 media 完全不動。
+        final nodeState = await _softState(db, SoftStateTable.nodes);
+        expect(nodeState['B'], (null, null, _seedTime));
+        expect(nodeState['D'], (null, null, _seedTime));
+        final mediaState = await _softState(db, SoftStateTable.media);
+        expect(mediaState['m1'], (null, null, _seedTime));
+
+        // identifiers：ITEM → i1 標記；NODE → D 不受影響。
+        final identifierState = await _identifierState(db);
+        expect(identifierState['tag-i1'], (_deleteMillis, _deleteMillis));
+        expect(identifierState['tag-D'], (null, _seedTime));
+
+        // FTS：i1 由 trigger 移除，其餘仍在。
+        expect(await _ftsItemIds(db), unorderedEquals(['i2', 'i3']));
+
+        // 一筆 SOFT_DELETE log，note 記 batch:<uuid>。
+        final logs = await _logs(db);
+        expect(logs, hasLength(1));
+        expect(logs.single.$1, 'i1');
+        expect(logs.single.$2, 'SOFT_DELETE');
+        expect(logs.single.$3, 'batch:${result.batchId}');
+      },
+    );
+
+    test('softDeleteItem 對不存在或已軟刪除 item 拋 EntityNotFoundException', () async {
+      final db = createTestDatabase();
+      await _seedTree(db);
+      final repo = DriftTrashRepository(db, clock: FixedClock(_deleteTime));
+
+      await expectLater(
+        repo.softDeleteItem('ghost'),
+        throwsA(
+          isA<EntityNotFoundException>()
+              .having((error) => error.entityType, 'entityType', 'Item')
+              .having((error) => error.id, 'id', 'ghost'),
+        ),
+      );
+
+      await repo.softDeleteItem('i1');
+      await expectLater(
+        repo.softDeleteItem('i1'),
+        throwsA(isA<EntityNotFoundException>()),
+      );
+    });
+
+    test('不同時間戳單獨軟刪除的 identifier 於整批還原後維持已刪除', () async {
+      final db = createTestDatabase();
+      await _seedTree(db);
+      // 第二個 identifier 在更早時間戳（500）被「單獨」軟刪除。
+      await db.customStatement(
+        'INSERT INTO identifiers (id, target_type, target_id, kind, '
+        'code_value, created_at, updated_at, deleted_at) '
+        "VALUES ('tag-i1-early', 'ITEM', 'i1', 'QR', 'MYHOME-I1-EARLY', "
+        '?, ?, ?)',
+        [_seedTime, 500, 500],
+      );
+
+      final deleteRepo = DriftTrashRepository(
+        db,
+        clock: FixedClock(_deleteTime),
+      );
+      final deleted = await deleteRepo.softDeleteSubtree('D');
+      final restoreRepo = DriftTrashRepository(
+        db,
+        clock: FixedClock(_restoreTime),
+      );
+      await restoreRepo.restoreBatch(deleted.batchId);
+
+      final identifierState = await _identifierState(db);
+      // 批次內標記（deleted_at == 批次時間戳）的 tag-i1 被還原。
+      expect(identifierState['tag-i1'], (null, _restoreMillis));
+      // 更早單獨刪除的 tag-i1-early 不被誤還原：維持 500。
+      expect(identifierState['tag-i1-early'], (500, 500));
+      // i1 本身已還原為作用中。
+      final itemState = await _softState(db, SoftStateTable.items);
+      expect(itemState['i1'], (null, null, _restoreMillis));
+    });
+  });
+
+  group('purgeExpired（TC-BKP-02 DB 部分）', () {
+    test('T−31 刪除的 I1（含 lot/media/tag/identifier）與 C1 子樹硬刪；T−29 的 I2 與對照組完好；log 保留', () async {
+      final db = createTestDatabase();
+      await _seedPurgeScenario(db);
+      final repo31 = DriftTrashRepository(db, clock: FixedClock(_t31Time));
+      await repo31.softDeleteItem('I1');
+      await repo31.softDeleteSubtree('C1');
+      // 對照組：一個於 T−31 單獨軟刪除（非隨物品整批）的 identifier。
+      await db.customStatement(
+        'UPDATE identifiers SET deleted_at = ?, updated_at = ? '
+        "WHERE id = 'id-live-early'",
+        [_t31Millis, _t31Millis],
+      );
+      final repo29 = DriftTrashRepository(db, clock: FixedClock(_t29Time));
+      await repo29.softDeleteItem('I2');
+
+      final repo = DriftTrashRepository(db, clock: FixedClock(_purgeTime));
+      final result = await repo.purgeExpired();
+
+      expect(result.cutoff, _cutoffMillis);
+      expect(result.purgedNodes, 2); // C2（葉）→ C1
+      expect(result.purgedItems, 2); // I1、I3
+      expect(result.purgedLots, 1); // lot-I1
+      expect(result.purgedMedia, 2); // m-I1、m-I3
+      expect(result.purgedItemTags, 1); // itag-I1
+      expect(result.purgedIdentifiers, 2); // id-I1 + id-live-early
+      expect(result.removedFtsRows, 0); // trigger 已在軟刪時移除
+      expect(result.relativePaths, [
+        'backgrounds/c1.jpg',
+        'photos/i1.jpg',
+        'photos/i3.jpg',
+        'thumbs/i1_s.jpg',
+      ]);
+
+      // C1/C2 由葉到根硬刪，A 保留。
+      final nodeIds = await _ids(db, 'nodes');
+      expect(nodeIds, ['A']);
+
+      // I1/I3 硬刪；I2 與 I_live 保留。
+      final itemIds = await _ids(db, 'items');
+      expect(itemIds.toSet(), {'I2', 'I_live'});
+      expect(await _ids(db, 'item_lots'), isEmpty);
+      expect((await _ids(db, 'media')).toSet(), {'m-I2', 'm-live'});
+      expect(await _ids(db, 'identifiers'), isEmpty);
+
+      // I2 與其 media 仍是「T−29 軟刪除」狀態（未滿 30 天，未清除）。
+      final itemState = await _softState(db, SoftStateTable.items);
+      expect(itemState['I2']!.$1, _t29Millis);
+      final mediaState = await _softState(db, SoftStateTable.media);
+      expect(mediaState['m-I2']!.$1, _t29Millis);
+      // I_live 完好（作用中）。
+      expect(itemState['I_live']!.$1, isNull);
+
+      // item_tags：itag-I1 已刪，itag-live 保留。
+      final tagRows = await db
+          .customSelect('SELECT item_id FROM item_tags')
+          .get();
+      expect(tagRows.map((row) => row.read<String>('item_id')), ['I_live']);
+
+      // inventory_logs 保留稽核軌跡：I1 的 SOFT_DELETE 紀錄仍在。
+      final logs = await _logs(db);
+      expect(
+        logs.where((log) => log.$1 == 'I1' && log.$2 == 'SOFT_DELETE'),
+        isNotEmpty,
+      );
+      expect(logs, hasLength(3));
+
+      // FTS 無已清除 item。
+      expect(await _ftsItemIds(db), ['I_live']);
+    });
+
+    test('purge 清除已刪除 item 的殘留 FTS 列（removedFtsRows 計數正確）', () async {
+      final db = createTestDatabase();
+      final nodes = DriftNodeRepository(db, clock: FixedClock(_seedInstant));
+      final items = DriftItemRepository(db, clock: FixedClock(_seedInstant));
+      final space = await nodes.createSpace('客廳', TemplateType.collection);
+      final item = await items.createItem(nodeId: space.id, name: '防水相機');
+
+      final repo31 = DriftTrashRepository(db, clock: FixedClock(_t31Time));
+      await repo31.softDeleteItem(item.id);
+      // 模擬索引漂移：塞回一筆已刪除 item 的 FTS 列。
+      await db.customStatement(
+        'INSERT INTO items_fts (item_id, name, notes, tag_names, location_path) '
+        "VALUES (?, '防水相機', '', '', '')",
+        [item.id],
+      );
+      expect(await _ftsItemIds(db), [item.id]);
+
+      final repo = DriftTrashRepository(db, clock: FixedClock(_purgeTime));
+      final result = await repo.purgeExpired();
+
+      expect(result.purgedItems, 1);
+      expect(result.removedFtsRows, 1);
+      expect(await _ftsItemIds(db), isEmpty);
+    });
+
+    test('deleted_at 恰等於 cutoff（滿 30 天整）的資料不被清除', () async {
+      final db = createTestDatabase();
+      await _seedTree(db);
+      // i1 於「剛好滿 30 天」的時刻被軟刪除：deleted_at == cutoff，
+      // 清除條件為嚴格小於（<），故不得清除。
+      final repoCutoff = DriftTrashRepository(
+        db,
+        clock: FixedClock(_purgeTime.subtract(const Duration(days: 30))),
+      );
+      await repoCutoff.softDeleteItem('i1');
+      final before = await _fullState(db);
+
+      final repo = DriftTrashRepository(db, clock: FixedClock(_purgeTime));
+      final result = await repo.purgeExpired();
+
+      expect(result.purgedNodes, 0);
+      expect(result.purgedItems, 0);
+      expect(result.purgedLots, 0);
+      expect(result.purgedMedia, 0);
+      expect(result.purgedItemTags, 0);
+      expect(result.purgedIdentifiers, 0);
+      expect(result.removedFtsRows, 0);
+      expect(result.relativePaths, isEmpty);
+      expect(await _fullState(db), before);
+    });
+
+    test('兩筆 media 共用同一路徑時，relativePaths 去重', () async {
+      final db = createTestDatabase();
+      await db.customStatement(
+        'INSERT INTO nodes (id, parent_id, name, node_type, template_type, '
+        "material_path, updated_at) VALUES ('A', NULL, '空間A', 'SPACE', "
+        "'CUSTOM', '/A/', ?)",
+        [_seedTime],
+      );
+      for (final id in ['ia', 'ib']) {
+        await db.customStatement(
+          'INSERT INTO items (id, node_id, name, updated_at) '
+          "VALUES (?, 'A', '相機', ?)",
+          [id, _seedTime],
+        );
+      }
+      // 兩筆 media 指向同一 file_path，thumb 各異。
+      await db.customStatement(
+        'INSERT INTO media (id, item_id, file_path, thumb_path, media_type, '
+        "created_at, updated_at) VALUES ('m-a', 'ia', 'photos/shared.jpg', "
+        "'thumbs/a.jpg', 'IMAGE', ?, ?)",
+        [_seedTime, _seedTime],
+      );
+      await db.customStatement(
+        'INSERT INTO media (id, item_id, file_path, thumb_path, media_type, '
+        "created_at, updated_at) VALUES ('m-b', 'ib', 'photos/shared.jpg', "
+        "'thumbs/b.jpg', 'IMAGE', ?, ?)",
+        [_seedTime, _seedTime],
+      );
+      final repo31 = DriftTrashRepository(db, clock: FixedClock(_t31Time));
+      await repo31.softDeleteItem('ia');
+      await repo31.softDeleteItem('ib');
+
+      final repo = DriftTrashRepository(db, clock: FixedClock(_purgeTime));
+      final result = await repo.purgeExpired();
+
+      expect(result.purgedMedia, 2); // 兩列都刪
+      // 'photos/shared.jpg' 只出現一次。
+      expect(result.relativePaths, [
+        'photos/shared.jpg',
+        'thumbs/a.jpg',
+        'thumbs/b.jpg',
+      ]);
+    });
+
+    test("target_type='NODE' 且目標節點被清除的 identifier 一併清除", () async {
+      final db = createTestDatabase();
+      await db.customStatement(
+        'INSERT INTO nodes (id, parent_id, name, node_type, template_type, '
+        "material_path, updated_at) VALUES ('X', NULL, '過期空間X', 'SPACE', "
+        "'CUSTOM', '/X/', ?)",
+        [_seedTime],
+      );
+      // 作用中（未軟刪除）的 identifier 指向節點 X。
+      await db.customStatement(
+        'INSERT INTO identifiers (id, target_type, target_id, kind, '
+        "code_value, created_at, updated_at) VALUES ('id-nodeX', 'NODE', "
+        "'X', 'QR', 'MYHOME-X', ?, ?)",
+        [_seedTime, _seedTime],
+      );
+      // 節點 X 於 31 天前被軟刪除（identifier 本身保持作用中）。
+      await db.customStatement(
+        'UPDATE nodes SET deleted_at = ?, updated_at = ? WHERE id = ?',
+        [_t31Millis, _t31Millis, 'X'],
+      );
+
+      final repo = DriftTrashRepository(db, clock: FixedClock(_purgeTime));
+      final result = await repo.purgeExpired();
+
+      expect(result.purgedNodes, 1);
+      expect(result.purgedItems, 0);
+      // identifier 隨目標節點一併清除（target ∈ nodeSet，不限自身狀態）。
+      expect(result.purgedIdentifiers, 1);
+      expect(await _ids(db, 'identifiers'), isEmpty);
+      expect(await _ids(db, 'nodes'), isEmpty);
+    });
+  });
+
+  group('purgeExpired 安全政策', () {
+    test('過期父節點下仍有作用中子節點 → 拋 StateError 且 DB 完全不變（交易回滾）', () async {
+      final db = createTestDatabase();
+      await _seedTree(db);
+      // 直接 SQL 製造不一致：僅 B 於 31 天前軟刪除，子樹 D/E 仍作用中。
+      await db.customStatement(
+        'UPDATE nodes SET deleted_at = ?, updated_at = ? WHERE id = ?',
+        [_t31Millis, _t31Millis, 'B'],
+      );
+      final before = await _fullState(db);
+
+      final repo = DriftTrashRepository(db, clock: FixedClock(_purgeTime));
+      await expectLater(
+        repo.purgeExpired(),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('作用中或刪除未滿'),
+          ),
+        ),
+      );
+
+      expect(await _fullState(db), before);
+    });
+
+    test('子孫已刪除但未滿 30 天 → 拋 StateError 且 DB 完全不變', () async {
+      final db = createTestDatabase();
+      await _seedTree(db);
+      // B、D 於 31 天前刪除；最底層 E 僅於 29 天前刪除（未滿 30 天）。
+      await db.customStatement(
+        'UPDATE nodes SET deleted_at = ?, updated_at = ? WHERE id IN (?, ?)',
+        [_t31Millis, _t31Millis, 'B', 'D'],
+      );
+      await db.customStatement(
+        'UPDATE nodes SET deleted_at = ?, updated_at = ? WHERE id = ?',
+        [_t29Millis, _t29Millis, 'E'],
+      );
+      final before = await _fullState(db);
+
+      final repo = DriftTrashRepository(db, clock: FixedClock(_purgeTime));
+      await expectLater(
+        repo.purgeExpired(),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('作用中或刪除未滿'),
+          ),
+        ),
+      );
+
+      expect(await _fullState(db), before);
+    });
+
+    test('無任何過期資料 → 回傳全零、relativePaths 空且不更動任何列', () async {
+      final db = createTestDatabase();
+      await _seedTree(db);
+      // 29 天前軟刪除的 i1 尚未過期，不得清除。
+      final repo29 = DriftTrashRepository(db, clock: FixedClock(_t29Time));
+      await repo29.softDeleteItem('i1');
+      final before = await _fullState(db);
+
+      final repo = DriftTrashRepository(db, clock: FixedClock(_purgeTime));
+      final result = await repo.purgeExpired();
+
+      expect(result.cutoff, _cutoffMillis);
+      expect(result.purgedNodes, 0);
+      expect(result.purgedItems, 0);
+      expect(result.purgedLots, 0);
+      expect(result.purgedMedia, 0);
+      expect(result.purgedItemTags, 0);
+      expect(result.purgedIdentifiers, 0);
+      expect(result.removedFtsRows, 0);
+      expect(result.relativePaths, isEmpty);
+      expect(await _fullState(db), before);
     });
   });
 }

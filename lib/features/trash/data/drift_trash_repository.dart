@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:my_home_inventory/core/constants.dart';
 import 'package:my_home_inventory/core/database/app_database.dart';
 import 'package:my_home_inventory/core/database/fts/fts_sync.dart';
 import 'package:my_home_inventory/core/exceptions/domain_exceptions.dart';
@@ -86,7 +87,8 @@ class DriftTrashRepository implements TrashRepository {
       );
 
       // Items below the just-marked nodes; trg_items_after_soft_delete
-      // removes their items_fts rows.
+      // removes their items_fts rows, so the items_fts table is declared as
+      // an update source alongside items (trigger side effect).
       await _db.customUpdate(
         'UPDATE items SET deleted_at = ?, delete_batch_id = ?, updated_at = ? '
         'WHERE node_id IN (SELECT id FROM nodes WHERE delete_batch_id = ?) '
@@ -97,7 +99,7 @@ class DriftTrashRepository implements TrashRepository {
           Variable.withInt(now),
           Variable.withString(batchId),
         ],
-        updates: {_db.items},
+        updates: {_db.items, _db.itemsFts},
       );
       await _db.customUpdate(
         'UPDATE item_lots SET deleted_at = ?, delete_batch_id = ?, '
@@ -165,6 +167,87 @@ class DriftTrashRepository implements TrashRepository {
         deletedAt: now,
         nodeCount: nodeIds.length,
         itemCount: itemIds.length,
+      );
+    });
+  }
+
+  @override
+  Future<SoftDeleteResult> softDeleteItem(String itemId) {
+    return _db.transaction(() async {
+      final item = await _getItemRow(itemId);
+      if (item == null || item.deletedAt != null) {
+        throw EntityNotFoundException('Item', itemId);
+      }
+      final now = _clock.now().millisecondsSinceEpoch;
+      final batchId = _uuid.v4();
+
+      // The item itself; trg_items_after_soft_delete removes its items_fts
+      // row, so items_fts is declared as an update source alongside items.
+      await _db.customUpdate(
+        'UPDATE items SET deleted_at = ?, delete_batch_id = ?, updated_at = ? '
+        'WHERE id = ? AND deleted_at IS NULL',
+        variables: [
+          Variable.withInt(now),
+          Variable.withString(batchId),
+          Variable.withInt(now),
+          Variable.withString(itemId),
+        ],
+        updates: {_db.items, _db.itemsFts},
+      );
+
+      // Active lots and media of the item join the batch; previously deleted
+      // rows keep their original batch untouched.
+      await _db.customUpdate(
+        'UPDATE item_lots SET deleted_at = ?, delete_batch_id = ?, '
+        'updated_at = ? '
+        'WHERE item_id = ? AND deleted_at IS NULL',
+        variables: [
+          Variable.withInt(now),
+          Variable.withString(batchId),
+          Variable.withInt(now),
+          Variable.withString(itemId),
+        ],
+        updates: {_db.itemLots},
+      );
+      await _db.customUpdate(
+        'UPDATE media SET deleted_at = ?, delete_batch_id = ?, updated_at = ? '
+        'WHERE item_id = ? AND deleted_at IS NULL',
+        variables: [
+          Variable.withInt(now),
+          Variable.withString(batchId),
+          Variable.withInt(now),
+          Variable.withString(itemId),
+        ],
+        updates: {_db.media},
+      );
+
+      // identifiers carries no delete_batch_id; only deleted_at (and
+      // updated_at) is stamped.
+      await _db.customUpdate(
+        "UPDATE identifiers SET deleted_at = ?, updated_at = ? "
+        "WHERE target_type = 'ITEM' "
+        'AND target_id = ? '
+        'AND deleted_at IS NULL',
+        variables: [
+          Variable.withInt(now),
+          Variable.withInt(now),
+          Variable.withString(itemId),
+        ],
+        updates: {_db.identifiers},
+      );
+
+      await _writeItemLogs(
+        [itemId],
+        actionType: 'SOFT_DELETE',
+        note: 'batch:$batchId',
+        createdAt: now,
+      );
+
+      return SoftDeleteResult(
+        batchId: batchId,
+        deletedAt: now,
+        nodeCount: 0,
+        itemCount: 1,
       );
     });
   }
@@ -252,9 +335,240 @@ class DriftTrashRepository implements TrashRepository {
     });
   }
 
+  /// 刪除節點列（葉到根）、FTS 列與各關聯表列，回傳刪除筆數。
+  ///
+  /// 規格（DATABASE_DESIGN.md §4.3 + 任務政策）：
+  /// * 只清除「自己」`deleted_at < cutoff` 的列；作用中或未滿 30 天的列
+  ///   絕不清除，且不得靜默略過——若它們阻擋父節點刪除，改拋
+  ///   [StateError] 讓整個交易回滾。
+  /// * 節點以「反覆刪除無子節點者」由葉到根推進；一輪刪不到任何列卻仍有
+  ///   剩餘時拋出 [StateError]。
+  /// * `inventory_logs` 為稽核軌跡，規格未列為清除對象，一律保留。
+  @override
+  Future<PurgeResult> purgeExpired() {
+    return _db.transaction(() async {
+      final cutoff = _clock
+          .now()
+          .subtract(const Duration(days: kSoftDeleteRetentionDays))
+          .millisecondsSinceEpoch;
+
+      // -- (a) 節點集合與衝突檢查 -----------------------------------------
+      // 過期節點（candidates）的子樹內若存在「作用中」或「刪除未滿 30 天」
+      // 的子孫，父節點會受 FK RESTRICT 保護而無法刪除 → 明確拋錯回滾。
+      final nodeBlockers = await _db
+          .customSelect(
+            'SELECT c.id AS node_id, c.name AS node_name, '
+            '       d.id AS blocker_id '
+            'FROM nodes c '
+            'JOIN nodes d '
+            '  ON substr(d.material_path, 1, length(c.material_path)) '
+            '     = c.material_path '
+            ' AND d.id != c.id '
+            ' AND (d.deleted_at IS NULL OR d.deleted_at >= ?) '
+            'WHERE c.deleted_at IS NOT NULL AND c.deleted_at < ? '
+            'LIMIT 1',
+            variables: [Variable.withInt(cutoff), Variable.withInt(cutoff)],
+            readsFrom: {_db.nodes},
+          )
+          .get();
+      if (nodeBlockers.isNotEmpty) {
+        final row = nodeBlockers.first;
+        throw StateError(
+          'purgeExpired: 過期節點 ${row.read<String>('node_id')}'
+          '（${row.read<String>('node_name')}）的子孫 '
+          '${row.read<String>('blocker_id')} 仍為作用中或刪除未滿 '
+          '$kSoftDeleteRetentionDays 天；依保留政策不得一併清除，'
+          '本次清理已回滾。',
+        );
+      }
+
+      // 過期節點之下若還有作用中（或未過期）的物品，刪除節點同樣會被
+      // items.node_id 的 FK RESTRICT 擋下 → 一併改拋明確錯誤。
+      final itemBlockers = await _db
+          .customSelect(
+            'SELECT i.id AS item_id '
+            'FROM items i '
+            'JOIN nodes n ON n.id = i.node_id '
+            'WHERE n.deleted_at IS NOT NULL AND n.deleted_at < ? '
+            'AND (i.deleted_at IS NULL OR i.deleted_at >= ?) '
+            'LIMIT 1',
+            variables: [Variable.withInt(cutoff), Variable.withInt(cutoff)],
+            readsFrom: {_db.items, _db.nodes},
+          )
+          .get();
+      if (itemBlockers.isNotEmpty) {
+        throw StateError(
+          'purgeExpired: 過期節點下存在作用中或刪除未滿 '
+          '$kSoftDeleteRetentionDays 天的物品 '
+          '(${itemBlockers.first.read<String>('item_id')})；'
+          '依保留政策不得一併清除，本次清理已回滾。',
+        );
+      }
+
+      // 經上述檢查後，候選過期節點子樹內的所有節點都必過期，因此
+      // nodeSet 與「deleted_at < cutoff 的節點」等價，itemSet 為
+      // 「deleted_at < cutoff 的 items」；以下各集合皆以相同條件推導。
+
+      // -- (c) 先收集檔案路徑（此時不刪檔案；實體檔於交易 commit 後由
+      //        MediaFileCleanupService 清理）---------------------------------
+      final mediaPathRows = await _db
+          .customSelect(
+            'SELECT file_path, thumb_path, original_path FROM media '
+            'WHERE item_id IN ('
+            '  SELECT id FROM items '
+            '  WHERE deleted_at IS NOT NULL AND deleted_at < ?'
+            ') '
+            'OR (deleted_at IS NOT NULL AND deleted_at < ?)',
+            variables: [Variable.withInt(cutoff), Variable.withInt(cutoff)],
+            readsFrom: {_db.media, _db.items},
+          )
+          .get();
+      final pathSet = <String>{};
+      for (final row in mediaPathRows) {
+        for (final path in [
+          row.read<String>('file_path'),
+          row.readNullable<String>('thumb_path'),
+          row.readNullable<String>('original_path'),
+        ]) {
+          if (path != null && path.isNotEmpty) {
+            pathSet.add(path);
+          }
+        }
+      }
+      final nodePathRows = await _db
+          .customSelect(
+            'SELECT background_image_path FROM nodes '
+            'WHERE deleted_at IS NOT NULL AND deleted_at < ? '
+            'AND background_image_path IS NOT NULL',
+            variables: [Variable.withInt(cutoff)],
+            readsFrom: {_db.nodes},
+          )
+          .get();
+      for (final row in nodePathRows) {
+        final path = row.read<String>('background_image_path');
+        if (path.isNotEmpty) {
+          pathSet.add(path);
+        }
+      }
+      final relativePaths = pathSet.toList()..sort();
+
+      // -- (d) 依序硬刪除：items_fts → media → item_tags → identifiers
+      //        → item_lots → items → nodes（葉到根）------------------------
+      final removedFtsRows = await _db.customUpdate(
+        'DELETE FROM items_fts WHERE item_id IN ('
+        '  SELECT id FROM items '
+        '  WHERE deleted_at IS NOT NULL AND deleted_at < ?'
+        ')',
+        variables: [Variable.withInt(cutoff)],
+        updates: {_db.itemsFts},
+      );
+      final purgedMedia = await _db.customUpdate(
+        'DELETE FROM media '
+        'WHERE item_id IN ('
+        '  SELECT id FROM items '
+        '  WHERE deleted_at IS NOT NULL AND deleted_at < ?'
+        ') '
+        'OR (deleted_at IS NOT NULL AND deleted_at < ?)',
+        variables: [Variable.withInt(cutoff), Variable.withInt(cutoff)],
+        updates: {_db.media},
+      );
+      final purgedItemTags = await _db.customUpdate(
+        'DELETE FROM item_tags WHERE item_id IN ('
+        '  SELECT id FROM items '
+        '  WHERE deleted_at IS NOT NULL AND deleted_at < ?'
+        ')',
+        variables: [Variable.withInt(cutoff)],
+        updates: {_db.itemTags},
+      );
+      final purgedIdentifiers = await _db.customUpdate(
+        'DELETE FROM identifiers '
+        'WHERE (deleted_at IS NOT NULL AND deleted_at < ?) '
+        "OR (target_type = 'NODE' AND target_id IN ("
+        '  SELECT id FROM nodes '
+        '  WHERE deleted_at IS NOT NULL AND deleted_at < ?'
+        ')) '
+        "OR (target_type = 'ITEM' AND target_id IN ("
+        '  SELECT id FROM items '
+        '  WHERE deleted_at IS NOT NULL AND deleted_at < ?'
+        '))',
+        variables: [
+          Variable.withInt(cutoff),
+          Variable.withInt(cutoff),
+          Variable.withInt(cutoff),
+        ],
+        updates: {_db.identifiers},
+      );
+      final purgedLots = await _db.customUpdate(
+        'DELETE FROM item_lots WHERE item_id IN ('
+        '  SELECT id FROM items '
+        '  WHERE deleted_at IS NOT NULL AND deleted_at < ?'
+        ')',
+        variables: [Variable.withInt(cutoff)],
+        updates: {_db.itemLots},
+      );
+      final purgedItems = await _db.customUpdate(
+        'DELETE FROM items '
+        'WHERE deleted_at IS NOT NULL AND deleted_at < ?',
+        variables: [Variable.withInt(cutoff)],
+        updates: {_db.items},
+      );
+
+      // 節點由葉到根：反覆刪除「過期且已無任何子節點」者。
+      var purgedNodes = 0;
+      while (true) {
+        final deleted = await _db.customUpdate(
+          'DELETE FROM nodes '
+          'WHERE deleted_at IS NOT NULL AND deleted_at < ? '
+          'AND NOT EXISTS ('
+          '  SELECT 1 FROM nodes child WHERE child.parent_id = nodes.id'
+          ')',
+          variables: [Variable.withInt(cutoff)],
+          updates: {_db.nodes},
+        );
+        if (deleted == 0) {
+          break;
+        }
+        purgedNodes += deleted;
+      }
+      final remaining = await _db
+          .customSelect(
+            'SELECT COUNT(*) AS count FROM nodes '
+            'WHERE deleted_at IS NOT NULL AND deleted_at < ?',
+            variables: [Variable.withInt(cutoff)],
+            readsFrom: {_db.nodes},
+          )
+          .getSingle();
+      final remainingCount = remaining.read<int>('count');
+      if (remainingCount > 0) {
+        throw StateError(
+          'purgeExpired: 一輪迴圈未能刪除任何節點但仍有 $remainingCount '
+          '個過期節點殘留（父子關係不一致）；本次清理已回滾。',
+        );
+      }
+
+      return PurgeResult(
+        cutoff: cutoff,
+        purgedNodes: purgedNodes,
+        purgedItems: purgedItems,
+        purgedLots: purgedLots,
+        purgedMedia: purgedMedia,
+        purgedItemTags: purgedItemTags,
+        purgedIdentifiers: purgedIdentifiers,
+        removedFtsRows: removedFtsRows,
+        relativePaths: relativePaths,
+      );
+    });
+  }
+
   Future<Node?> _getNodeRow(String id) {
     return (_db.select(
       _db.nodes,
+    )..where((tbl) => tbl.id.equals(id))).getSingleOrNull();
+  }
+
+  Future<Item?> _getItemRow(String id) {
+    return (_db.select(
+      _db.items,
     )..where((tbl) => tbl.id.equals(id))).getSingleOrNull();
   }
 
