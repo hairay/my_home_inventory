@@ -1,6 +1,61 @@
+/// Splits [ddl] into individual SQL statements.
+///
+/// Lines are accumulated until one ends with `;`. As the single exception, a
+/// statement starting with `CREATE TRIGGER` embeds its own `BEGIN ... END;`
+/// block (with inner `;` terminators), so it only ends on a standalone
+/// `END;` line.
+///
+/// Pure string processing: both whitespace and line breaks between statements
+/// are normalised away, and every returned statement is non-empty and ends
+/// with `;`.
+///
+/// Known limitations — the splitter is intentionally a thin tool for the
+/// verified DDL in [SchemaSql.createTablesV1] and does NOT support:
+/// * `;` appearing inside a string literal (it would terminate the statement);
+/// * trailing `--` comments ending with `;` (the comment line is treated as a
+///   statement terminator);
+/// * `/* */` block comments spanning lines (their `;` would split wrongly);
+/// * single-line triggers such as `CREATE TRIGGER ... BEGIN ... END;` (the
+///   trigger detection is line-based and requires `END;` on its own line).
+List<String> splitSqlStatements(String ddl) {
+  final statements = <String>[];
+  final buffer = StringBuffer();
+  var insideTrigger = false;
+
+  for (final line in ddl.split('\n')) {
+    final trimmed = line.trim();
+    if (buffer.isEmpty && trimmed.isEmpty) continue;
+
+    if (buffer.isNotEmpty) buffer.write('\n');
+    buffer.write(trimmed);
+
+    final upper = trimmed.toUpperCase();
+    if (!insideTrigger && upper.startsWith('CREATE TRIGGER')) {
+      insideTrigger = true;
+    }
+    if (!trimmed.endsWith(';')) continue;
+    if (insideTrigger && upper != 'END;') continue;
+
+    statements.add(buffer.toString());
+    buffer.clear();
+    insideTrigger = false;
+  }
+  return statements;
+}
+
 /// Verified SQLite >= 3.34 DDL, FTS5 trigram setup, and rebuild SQL.
 /// Verified against SQLite 3.40.1 via tools/test_db_and_ocr.py.
 class SchemaSql {
+  /// Individual DDL statements of [createTablesV1], in file order:
+  /// 10 CREATE TABLE + 14 CREATE INDEX + 1 CREATE VIRTUAL TABLE (FTS5)
+  /// + 1 CREATE TRIGGER.
+  ///
+  /// Cached: the DDL is a compile-time constant, so the split result is
+  /// computed once and reused by every database opening.
+  static final List<String> createStatementsV1 = splitSqlStatements(
+    createTablesV1,
+  );
+
   static const List<String> pragmas = [
     'PRAGMA foreign_keys = ON;',
     'PRAGMA journal_mode = WAL;',
