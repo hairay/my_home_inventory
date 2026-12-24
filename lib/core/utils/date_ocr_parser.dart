@@ -34,12 +34,7 @@ class DateOcrParser {
     'LOT',
   ];
 
-  static const List<String> _mfgKeywords = [
-    '製造日期',
-    '生產日期',
-    'MFG',
-    'MFD',
-  ];
+  static const List<String> _mfgKeywords = ['製造日期', '生產日期', 'MFG', 'MFD'];
 
   static final RegExp _datePattern = RegExp(
     r'(?:民國\s*)?(\d{2,4})[./\-年](\d{1,2})[./\-月](\d{1,2})日?|(\d{4})(\d{2})(\d{2})',
@@ -79,7 +74,20 @@ class DateOcrParser {
     final y = base.year + total ~/ 12;
     final m = (total % 12) + 1;
     final isLeap = (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0));
-    final daysInMonth = [31, isLeap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1];
+    final daysInMonth = [
+      31,
+      isLeap ? 29 : 28,
+      31,
+      30,
+      31,
+      30,
+      31,
+      31,
+      30,
+      31,
+      30,
+      31,
+    ][m - 1];
     final d = base.day <= daysInMonth ? base.day : daysInMonth;
     return DateTime(y, m, d);
   }

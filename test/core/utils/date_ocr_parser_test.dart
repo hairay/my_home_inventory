@@ -22,7 +22,10 @@ void main() {
     });
 
     test('TC-OCR-04: Leap year validation', () {
-      expect(DateOcrParser.parse('2024.02.29').expiryDate, DateTime(2024, 2, 29));
+      expect(
+        DateOcrParser.parse('2024.02.29').expiryDate,
+        DateTime(2024, 2, 29),
+      );
       expect(DateOcrParser.parse('2026.02.29').expiryDate, isNull);
     });
 
@@ -37,7 +40,9 @@ void main() {
     });
 
     test('TC-OCR-07: Exclude LOT date', () {
-      final res = DateOcrParser.parse('MFG 2026.12.01 EXP 2027.12.01 LOT 2028.01.01');
+      final res = DateOcrParser.parse(
+        'MFG 2026.12.01 EXP 2027.12.01 LOT 2028.01.01',
+      );
       expect(res.expiryDate, DateTime(2027, 12, 1));
     });
 
