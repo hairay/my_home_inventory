@@ -14,9 +14,7 @@ class HomeInventoryApp extends StatelessWidget {
       title: '居家物品與效期管理',
       theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
       home: const Scaffold(
-        body: Center(
-          child: Text('Phase 1 Skeleton Ready — Next: Drift DAO & Phase 2 UI'),
-        ),
+        body: Center(child: Text('Phase 1 完成：資料庫與核心邏輯 — 下一階段：Phase 2 UI')),
       ),
     );
   }
