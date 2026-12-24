@@ -1,0 +1,105 @@
+import 'package:my_home_inventory/core/database/app_database.dart';
+import 'package:my_home_inventory/core/interfaces/capability_interfaces.dart';
+
+/// Repository contract for items and their lots (品項與批次).
+///
+/// Per the Phase 1 design decision the interface returns Drift data classes
+/// ([Item], [ItemLot]) directly; a separate domain entity layer is only
+/// introduced when a feature actually needs one.
+///
+/// Every mutating method runs in a single transaction and writes an
+/// `inventory_logs` audit row (id, item_id, action_type, created_at;
+/// quantity actions additionally carry lot_id and quantity_delta).
+abstract class ItemRepository {
+  /// Creates an active item inside the active node [nodeId].
+  ///
+  /// The name is trimmed and must not be empty; `remindDaysBefore` must be
+  /// within 1–30 and `minQuantity` must not be negative (ArgumentError).
+  /// The item is immediately searchable: its FTS row is created in the same
+  /// transaction, together with a `CREATE` audit log.
+  Future<Item> createItem({
+    required String nodeId,
+    required String name,
+    String? barcode,
+    String? notes,
+    String? unit,
+    double? minQuantity,
+    int? remindDaysBefore,
+  });
+
+  /// Updates the provided optional fields of [itemId] and bumps `updated_at`.
+  ///
+  /// Calling with **no** optional fields still bumps `updated_at` and writes
+  /// one `UPDATE` audit log entry — deliberately kept so the audit trail
+  /// records every save attempt.
+  ///
+  /// Runs in a single transaction with an `UPDATE` audit log and an FTS
+  /// refresh (renames and note changes reflect in search immediately).
+  Future<void> updateItem(
+    String itemId, {
+    String? name,
+    String? notes,
+    String? barcode,
+    String? unit,
+    double? minQuantity,
+    int? remindDaysBefore,
+  });
+
+  /// Moves [itemId] into the active node [newNodeId].
+  ///
+  /// Single transaction: updates `node_id`, writes a `MOVE` log with
+  /// `from_node_id`/`to_node_id` and refreshes the FTS `location_path`.
+  /// Moving to the item's current node is a no-op (same rule as
+  /// NodeRepository.moveNode).
+  Future<void> moveItem(String itemId, String newNodeId);
+
+  /// Returns the active item with [itemId], or null when it is missing or
+  /// soft-deleted.
+  Future<Item?> getItem(String itemId);
+
+  /// Returns active items whose `barcode` matches [barcode] (trimmed),
+  /// ordered by `name, id` for a stable pick-list when several items share
+  /// one barcode (TC-BAR-03). An empty trimmed barcode yields `[]`.
+  Future<List<Item>> findByBarcode(String barcode);
+
+  /// Adds a new lot (purchase batch) to the active item [itemId].
+  ///
+  /// `quantity` defaults to 1 and must be positive; `price` must not be
+  /// negative. Dates are stored as `'YYYY-MM-DD'` via the ISO date helper,
+  /// and [ocrConfidence] via its uppercase storage value. A `RESTOCK` log
+  /// with `quantity_delta = +quantity` is written in the same transaction.
+  Future<ItemLot> addLot(
+    String itemId, {
+    double quantity,
+    double? price,
+    DateTime? purchaseDate,
+    DateTime? expiryDate,
+    bool expiryNeedsConfirm,
+    OcrConfidence? ocrConfidence,
+  });
+
+  /// Consumes [quantity] units from exactly one lot [lotId] (TC-LOT-01:
+  /// 左滑用完只扣目標批次).
+  ///
+  /// The current quantity is read and checked inside the transaction: a
+  /// non-positive quantity or an over-consumption throws
+  /// [InvalidQuantityException] and leaves the database unchanged (the
+  /// `quantity >= 0` CHECK constraint is the last line of defence). Writes a
+  /// `CONSUME` log with `quantity_delta = -quantity`.
+  Future<void> consumeLot(String lotId, {double quantity});
+
+  /// Consumes the lot's entire current quantity. A lot already at zero is a
+  /// no-op (no write, no log).
+  Future<void> markLotConsumed(String lotId);
+
+  /// Sets the lot's quantity to [newQuantity] (must not be negative) and
+  /// writes an `ADJUST` log with `quantity_delta = new - old`.
+  Future<void> adjustLotQuantity(String lotId, double newQuantity);
+
+  /// Active lots of [itemId] ordered by expiry date ascending; lots without
+  /// an expiry date sort last (FEFO reading order).
+  Future<List<ItemLot>> activeLots(String itemId);
+
+  /// Sum of the quantities of [itemId]'s active lots; 0 when it has none.
+  Future<double> totalQuantity(String itemId);
+}
