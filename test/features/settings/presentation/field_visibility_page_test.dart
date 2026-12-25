@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -152,11 +153,26 @@ void main() {
   testWidgets('載入偏好失敗 → 顯示失敗文案（不崩潰）', (WidgetTester tester) async {
     final db = createTestDatabase();
     addTearDown(() => disposeTreeBeforeClose(tester));
+    // 啟動提醒同步讀取偏好失敗會經 FlutterError.reportError 上報
+    // （library reminder_sync，不靜默）；widget 測試需攔截收集。
+    final List<FlutterErrorDetails> reported = <FlutterErrorDetails>[];
+    final FlutterExceptionHandler? original = FlutterError.onError;
+    FlutterError.onError = (FlutterErrorDetails details) {
+      reported.add(details);
+    };
+    addTearDown(() => FlutterError.onError = original);
     await pumpApp(tester, db: db, preferencesStore: ThrowingPreferencesStore());
     await openFieldVisibilityPage(tester);
 
     expect(find.byKey(const Key('field_visibility_error')), findsOneWidget);
     expect(find.text('載入偏好失敗，請稍後再試'), findsOneWidget);
     expect(find.byType(SwitchListTile), findsNothing);
+    // 啟動提醒同步的讀取失敗已上報（不靜默）。
+    expect(
+      reported.where(
+        (FlutterErrorDetails details) => details.library == 'reminder_sync',
+      ),
+      hasLength(1),
+    );
   });
 }

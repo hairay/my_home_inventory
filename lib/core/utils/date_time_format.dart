@@ -16,6 +16,22 @@ String formatDateTimeMinute(DateTime instant) {
   return '${time.year.toString().padLeft(4, '0')}/$month/$day $hour:$minute';
 }
 
+/// 將「日曆日概念」的時刻格式化為 `YYYY/MM/DD HH:mm`（24 小時制、補零；
+/// **不做時區轉換**）。
+///
+/// 與 [formatDateTimeMinute] 的差別：輸入已是以某個日曆（正式環境為
+/// 本地日曆；測試注入 UTC 時鐘時為 UTC 日曆）計算出的時刻，如
+/// `nextFireTime` 的結果——轉換時區反而會改變日曆日，故依輸入自身的
+/// 時區旗標直接取年月日元件呈現。
+String formatCalendarDateTime(DateTime instant) {
+  final String month = instant.month.toString().padLeft(2, '0');
+  final String day = instant.day.toString().padLeft(2, '0');
+  final String hour = instant.hour.toString().padLeft(2, '0');
+  final String minute = instant.minute.toString().padLeft(2, '0');
+  return '${instant.year.toString().padLeft(4, '0')}/$month/$day '
+      '$hour:$minute';
+}
+
 /// 將時與分格式化為 24 小時制 `HH:mm`（補零）。
 String formatHourMinute(int hour, int minute) {
   return '${hour.toString().padLeft(2, '0')}:'

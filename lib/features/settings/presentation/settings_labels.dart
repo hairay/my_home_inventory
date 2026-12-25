@@ -10,6 +10,16 @@ String reminderSummaryLabel(ReminderSettings settings) {
   return settings.enabled ? '開啟 · 每日 ${settings.timeLabel}' : '已關閉';
 }
 
+/// 提醒設定頁「下次提醒」列的顯示：`YYYY/MM/DD HH:mm`；已關閉（null）
+/// 顯示「已關閉」。
+String reminderNextFireLabel(DateTime? nextFireTime) {
+  final DateTime? fire = nextFireTime;
+  if (fire == null) {
+    return '已關閉';
+  }
+  return formatCalendarDateTime(fire);
+}
+
 /// 「欄位顯示」列的摘要：已關閉的欄位數。
 String fieldVisibilitySummaryLabel(FieldVisibility visibility) {
   final int hiddenCount = FieldKey.values

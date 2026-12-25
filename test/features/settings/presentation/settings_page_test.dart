@@ -615,6 +615,10 @@ void main() {
       useTallSurface(tester);
       final db = createTestDatabase();
       addTearDown(() => disposeTreeBeforeClose(tester));
+      // 啟動提醒同步讀取偏好失敗會經 FlutterError.reportError 上報
+      // （library reminder_sync，不靜默）；widget 測試需攔截收集。
+      final List<FlutterErrorDetails> reminderSyncReported =
+          installErrorCollector();
       await pumpApp(
         tester,
         db: db,
@@ -647,6 +651,13 @@ void main() {
       // 其餘列（資料清理、重建索引、佔位列）不受影響。
       expect(find.text('資料清理'), findsOneWidget);
       expect(find.text('重建搜尋索引'), findsOneWidget);
+      // 啟動提醒同步的讀取失敗已上報（不靜默）。
+      expect(
+        reminderSyncReported.where(
+          (FlutterErrorDetails details) => details.library == 'reminder_sync',
+        ),
+        hasLength(1),
+      );
     });
   });
 }
