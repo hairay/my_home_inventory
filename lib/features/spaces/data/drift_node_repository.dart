@@ -250,11 +250,18 @@ class DriftNodeRepository implements NodeRepository {
 
   @override
   Future<List<Node>> listMoveTargets(String nodeId) async {
-    final node = await _getNodeRow(nodeId);
-    if (node == null || node.deletedAt != null) {
-      throw EntityNotFoundException('Node', nodeId);
+    // 空字串 = 不排除任何子樹（物品搬移：全部作用中節點皆為候選），
+    // 此時不做存在性檢查；非空 id 維持原有契約。
+    final String prefix;
+    if (nodeId.isEmpty) {
+      prefix = '';
+    } else {
+      final node = await _getNodeRow(nodeId);
+      if (node == null || node.deletedAt != null) {
+        throw EntityNotFoundException('Node', nodeId);
+      }
+      prefix = node.materialPath;
     }
-    final String prefix = node.materialPath;
     final root = _db.alias(_db.nodes, 'root');
     // Root id of a node: the first path segment, i.e. the text between the
     // leading '/' and the next '/' (`/<root>/<…>/`). Table names only — no
@@ -278,12 +285,16 @@ class DriftNodeRepository implements NodeRepository {
           ])
           ..where(_db.nodes.deletedAt.isNull())
           ..where(root.deletedAt.isNull())
-          ..where(subtreePrefixExpr.equals(prefix).not())
           ..orderBy(<OrderingTerm>[
             OrderingTerm.asc(root.sortOrder),
             OrderingTerm.asc(root.name),
             OrderingTerm.asc(_db.nodes.materialPath),
           ]);
+    // prefix 為空（物品搬移）時 substr(path,1,0) 恆為空字串，`not()` 會
+    // 排除所有列——空 id 一律不加排除條件。
+    if (prefix.isNotEmpty) {
+      joined.where(subtreePrefixExpr.equals(prefix).not());
+    }
     final rows = await joined.get();
     return rows.map((TypedResult row) => row.readTable(_db.nodes)).toList();
   }

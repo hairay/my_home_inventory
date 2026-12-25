@@ -1,6 +1,8 @@
 import 'package:my_home_inventory/core/database/app_database.dart';
 import 'package:my_home_inventory/core/interfaces/capability_interfaces.dart';
+import 'package:my_home_inventory/features/items/domain/item_patch.dart';
 import 'package:my_home_inventory/features/items/domain/lot_draft.dart';
+import 'package:my_home_inventory/features/items/domain/lot_patch.dart';
 import 'package:my_home_inventory/features/items/domain/item_summary.dart';
 import 'package:my_home_inventory/features/items/domain/quantity_change.dart';
 
@@ -44,6 +46,11 @@ abstract class ItemRepository {
   ///
   /// Runs in a single transaction with an `UPDATE` audit log and an FTS
   /// refresh (renames and note changes reflect in search immediately).
+  ///
+  /// Legacy nullable-argument semantics (`null` = unchanged) are preserved
+  /// by delegating to [patchItem]; fields that cannot be expressed here
+  /// (`url`、`warrantyDate`、`loanedTo`、`loanedDate`) 或「清空為 null」
+  /// 一律改用 [patchItem]。
   Future<void> updateItem(
     String itemId, {
     String? name,
@@ -53,6 +60,43 @@ abstract class ItemRepository {
     double? minQuantity,
     int? remindDaysBefore,
   });
+
+  /// Applies only the **present** fields of [patch] to [itemId] and bumps
+  /// `updated_at` (單一交易；`UPDATE` log + `syncItemFts`).
+  ///
+  /// Semantics per field (Drift [Value]):
+  ///
+  /// * `Value.absent()` → 不變更（隱藏欄位的 patch 一律 absent，已存值
+  ///   不被刪除，TC-UI-01）。
+  /// * `Value(value)` → 設定為 [value]；非必填欄位以 `Value(null)` 清空。
+  ///
+  /// Validation mirrors [updateItem]（進交易前檢查，拒絕時資料庫不變）：
+  /// 名稱 present 時 trim 後不得空白；`remindDaysBefore` present 且非
+  /// null 時限 1–30；`minQuantity` present 且非 null 時須 ≥ 0 且有限。
+  /// `url` 不驗證格式。日期欄位以 `formatIsoDate` 儲存 `'YYYY-MM-DD'`。
+  /// 空白 patch（[ItemPatch.isEmpty]）沿用 [updateItem] 契約：仍 bump
+  /// `updated_at` 並寫一筆 `UPDATE` log。
+  Future<void> patchItem(String itemId, ItemPatch patch);
+
+  /// Applies only the **present** fields of [patch] to the lot [lotId]
+  /// (單一交易；`UPDATE` log 附 `lot_id`，note 列出變更的欄位名稱，
+  /// 例如 `expiry_date,price`)。
+  ///
+  /// `price` present 且非 null 時須 ≥ 0 且有限（[ArgumentError]）；
+  /// 日期以 `formatIsoDate` 儲存。驗證失敗時資料庫不變。
+  /// 空白 patch（[LotPatch.isEmpty]）沿用 [patchItem]／[updateItem] 的
+  /// 契約：仍 bump `updated_at` 並寫一筆 UPDATE log（note 為空字串）。
+  Future<void> updateLot(String lotId, LotPatch patch);
+
+  /// Marks the lot's expiry date as confirmed by the user:
+  /// `expiry_needs_confirm = false`（`UPDATE` log，note `confirm_expiry`）。
+  ///
+  /// PRD §6.1：OCR 結果一律 `needs_confirm`，經使用者確認後歸 0。
+  Future<void> confirmLotExpiry(String lotId);
+
+  /// Live query of [itemId]'s audit logs, **newest first** (`created_at`
+  /// descending, insertion order as the tie-breaker), at most [limit] rows.
+  Stream<List<InventoryLog>> watchLogs(String itemId, {int limit = 100});
 
   /// Moves [itemId] into the active node [newNodeId].
   ///

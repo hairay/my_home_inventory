@@ -10,9 +10,11 @@ import 'package:my_home_inventory/core/utils/clock.dart';
 import 'package:my_home_inventory/core/utils/iso_date.dart';
 
 import '../domain/fefo_selector.dart';
+import '../domain/item_patch.dart';
 import '../domain/item_repository.dart';
 import '../domain/item_summary.dart';
 import '../domain/lot_draft.dart';
+import '../domain/lot_patch.dart';
 import '../domain/quantity_change.dart';
 
 /// Drift-backed [ItemRepository].
@@ -112,22 +114,52 @@ class DriftItemRepository implements ItemRepository {
     String? unit,
     double? minQuantity,
     int? remindDaysBefore,
-  }) async {
+  }) {
+    // 舊簽名「null = 不變更」委派為 patch 的 Value.absent()；行為不變
+    // （既有測試全綠）。「清空為 null」與其餘欄位請改用 patchItem。
+    return patchItem(
+      itemId,
+      ItemPatch(
+        name: name == null ? const Value.absent() : Value(name),
+        notes: notes == null ? const Value.absent() : Value(notes),
+        barcode: barcode == null ? const Value.absent() : Value(barcode),
+        unit: unit == null ? const Value.absent() : Value(unit),
+        minQuantity: minQuantity == null
+            ? const Value.absent()
+            : Value(minQuantity),
+        remindDaysBefore: remindDaysBefore == null
+            ? const Value.absent()
+            : Value(remindDaysBefore),
+      ),
+    );
+  }
+
+  @override
+  Future<void> patchItem(String itemId, ItemPatch patch) async {
     // Validate arguments up front so a rejection never opens a transaction.
-    final trimmedName = name == null ? null : _requireTrimmedName(name);
+    final String? trimmedName = patch.name.present
+        ? _requireTrimmedName(patch.name.value)
+        : null;
+    final double? minQuantity = patch.minQuantity.present
+        ? patch.minQuantity.value
+        : null;
     _validateMinQuantity(minQuantity);
+    final int? remindDaysBefore = patch.remindDaysBefore.present
+        ? patch.remindDaysBefore.value
+        : null;
     _validateRemindDaysBefore(remindDaysBefore);
-    final companion = ItemsCompanion(
+
+    final ItemsCompanion companion = ItemsCompanion(
       name: trimmedName == null ? const Value.absent() : Value(trimmedName),
-      notes: notes == null ? const Value.absent() : Value(notes),
-      barcode: barcode == null ? const Value.absent() : Value(barcode),
-      unit: unit == null ? const Value.absent() : Value(unit),
-      minQuantity: minQuantity == null
-          ? const Value.absent()
-          : Value(minQuantity),
-      remindDaysBefore: remindDaysBefore == null
-          ? const Value.absent()
-          : Value(remindDaysBefore),
+      notes: patch.notes,
+      barcode: patch.barcode,
+      unit: patch.unit,
+      url: patch.url,
+      loanedTo: patch.loanedTo,
+      minQuantity: patch.minQuantity,
+      remindDaysBefore: patch.remindDaysBefore,
+      warrantyDate: _absentableIsoDate(patch.warrantyDate),
+      loanedDate: _absentableIsoDate(patch.loanedDate),
     );
     await _db.transaction(() async {
       final item = await _getItemRow(itemId);
@@ -144,6 +176,85 @@ class DriftItemRepository implements ItemRepository {
       );
       await syncItemFts(_db, itemId);
     });
+  }
+
+  @override
+  Future<void> updateLot(String lotId, LotPatch patch) async {
+    // 進交易前驗證：單價須為非負的有限值（null = 清空，合法）。
+    if (patch.price.present && patch.price.value != null) {
+      final double price = patch.price.value!;
+      if (price < 0 || !price.isFinite) {
+        throw ArgumentError.value(price, 'price', '單價不得為負數且必須為有限值');
+      }
+    }
+    final List<String> changedFields = <String>[
+      if (patch.expiryDate.present) 'expiry_date',
+      if (patch.expiryNeedsConfirm.present) 'expiry_needs_confirm',
+      if (patch.price.present) 'price',
+      if (patch.purchaseDate.present) 'purchase_date',
+    ];
+    final ItemLotsCompanion companion = ItemLotsCompanion(
+      expiryDate: _absentableIsoDate(patch.expiryDate),
+      expiryNeedsConfirm: patch.expiryNeedsConfirm,
+      price: patch.price,
+      purchaseDate: _absentableIsoDate(patch.purchaseDate),
+    );
+    await _db.transaction(() async {
+      final lot = await _getLotRow(lotId);
+      if (lot == null || lot.deletedAt != null) {
+        throw EntityNotFoundException('Lot', lotId);
+      }
+      final now = _clock.now().millisecondsSinceEpoch;
+      await (_db.update(_db.itemLots)..where((tbl) => tbl.id.equals(lotId)))
+          .write(companion.copyWith(updatedAt: Value(now)));
+      await _writeLog(
+        itemId: lot.itemId,
+        actionType: InventoryActionType.update.storageValue,
+        createdAt: now,
+        lotId: lotId,
+        note: changedFields.join(','),
+      );
+    });
+  }
+
+  @override
+  Future<void> confirmLotExpiry(String lotId) async {
+    await _db.transaction(() async {
+      final lot = await _getLotRow(lotId);
+      if (lot == null || lot.deletedAt != null) {
+        throw EntityNotFoundException('Lot', lotId);
+      }
+      final now = _clock.now().millisecondsSinceEpoch;
+      await (_db.update(
+        _db.itemLots,
+      )..where((tbl) => tbl.id.equals(lotId))).write(
+        ItemLotsCompanion(
+          expiryNeedsConfirm: const Value(false),
+          updatedAt: Value(now),
+        ),
+      );
+      await _writeLog(
+        itemId: lot.itemId,
+        actionType: InventoryActionType.update.storageValue,
+        createdAt: now,
+        lotId: lotId,
+        note: 'confirm_expiry',
+      );
+    });
+  }
+
+  @override
+  Stream<List<InventoryLog>> watchLogs(String itemId, {int limit = 100}) {
+    return (_db.select(_db.inventoryLogs)
+          ..where((tbl) => tbl.itemId.equals(itemId))
+          // 最新在前；同一毫秒（FixedClock 測試）以插入順序（rowid）收尾，
+          // 後寫入者在前，順序完全穩定。
+          ..orderBy(<OrderClauseGenerator<$InventoryLogsTable>>[
+            (tbl) => OrderingTerm.desc(tbl.createdAt),
+            (tbl) => OrderingTerm.desc(tbl.rowId),
+          ])
+          ..limit(limit))
+        .watch();
   }
 
   @override
@@ -576,8 +687,8 @@ class DriftItemRepository implements ItemRepository {
   }
 
   void _validateMinQuantity(double? minQuantity) {
-    if (minQuantity != null && minQuantity < 0) {
-      throw ArgumentError.value(minQuantity, 'minQuantity', '最低庫存不得為負數');
+    if (minQuantity != null && (minQuantity < 0 || !minQuantity.isFinite)) {
+      throw ArgumentError.value(minQuantity, 'minQuantity', '最低庫存不得為負數且必須為有限值');
     }
   }
 
@@ -590,6 +701,18 @@ class DriftItemRepository implements ItemRepository {
         '提前提醒天數僅接受 1–30',
       );
     }
+  }
+
+  // -- patch helpers --------------------------------------------------------
+
+  /// patch 的 `Value<DateTime?>` → companion 的 `Value<String?>`：
+  /// present 的日期一律經 [formatIsoDate] 儲存（含 null = 清空）。
+  static Value<String?> _absentableIsoDate(Value<DateTime?> value) {
+    if (!value.present) {
+      return const Value.absent();
+    }
+    final DateTime? date = value.value;
+    return Value(date == null ? null : formatIsoDate(date));
   }
 
   // -- row helpers ----------------------------------------------------------

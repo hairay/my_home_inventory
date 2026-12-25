@@ -246,6 +246,85 @@ void main() {
         throwsA(isA<EntityNotFoundException>()),
       );
     });
+
+    test('空字串 id＝不排除任何子樹：全部作用中節點皆為候選，排序契約不變', () async {
+      final AppDatabase db = createTestDatabase();
+      final DriftNodeRepository repo = DriftNodeRepository(
+        db,
+        clock: FixedClock(_t1),
+      );
+      final _Tree tree = await _buildTree(db, repo);
+      // 控制排序：房間C（sort 0）排在 空間A（sort 1）之前。
+      await db.customStatement('UPDATE nodes SET sort_order = 0 WHERE id = ?', [
+        tree.spaceC.id,
+      ]);
+      await db.customStatement('UPDATE nodes SET sort_order = 1 WHERE id = ?', [
+        tree.spaceA.id,
+      ]);
+
+      final List<String> ids = (await repo.listMoveTargets(''))
+          .map((Node n) => n.id)
+          .toList();
+
+      // 空間與各層容器全部在候選內（不排除任何子樹——物品搬移情境）。
+      expect(
+        ids,
+        unorderedEquals(<String>[
+          tree.spaceA.id,
+          tree.spaceC.id,
+          tree.boxB.id,
+          tree.innerD.id,
+          tree.bottomE.id,
+        ]),
+      );
+      // 排序契約與非空 id 相同：所屬空間 sort_order → 空間名 → material_path
+      // （房間C 子樹在前；空間A 子樹依路徑 /A/ → /A/B/ → /A/B/D/ → /A/B/D/E/）。
+      expect(ids, <String>[
+        tree.spaceC.id,
+        tree.spaceA.id,
+        tree.boxB.id,
+        tree.innerD.id,
+        tree.bottomE.id,
+      ]);
+    });
+
+    test('空字串 id 同樣不列入已軟刪除節點', () async {
+      final AppDatabase db = createTestDatabase();
+      final DriftNodeRepository repo = DriftNodeRepository(
+        db,
+        clock: FixedClock(_t1),
+      );
+      final _Tree tree = await _buildTree(db, repo);
+      await db.customStatement(
+        'UPDATE nodes SET deleted_at = 12345 WHERE id IN (?, ?)',
+        [tree.spaceC.id, tree.bottomE.id],
+      );
+
+      final List<String> ids = (await repo.listMoveTargets(''))
+          .map((Node n) => n.id)
+          .toList();
+      expect(ids, isNot(contains(tree.spaceC.id)));
+      expect(ids, isNot(contains(tree.bottomE.id)));
+      expect(
+        ids,
+        unorderedEquals(<String>[tree.spaceA.id, tree.boxB.id, tree.innerD.id]),
+      );
+    });
+
+    test('空字串 id 不做存在性檢查：無任何節點時回傳空清單而非例外', () async {
+      final AppDatabase db = createTestDatabase();
+      final DriftNodeRepository repo = DriftNodeRepository(
+        db,
+        clock: FixedClock(_t1),
+      );
+      // 資料庫完全沒有節點：非空 id 會拋 EntityNotFoundException，空字串
+      // 契約則直接回傳空清單（不拋例外）。
+      expect(await repo.listMoveTargets(''), isEmpty);
+      await expectLater(
+        repo.listMoveTargets('ghost'),
+        throwsA(isA<EntityNotFoundException>()),
+      );
+    });
   });
 
   group('getBreadcrumb', () {

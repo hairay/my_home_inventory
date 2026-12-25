@@ -73,8 +73,13 @@ abstract class NodeRepository {
   /// `_` and `%` stay plain text). Ordered by the owning space's `sort_order`
   /// and name, then by path.
   ///
+  /// 特例：[nodeId] 為**空字串**時不排除任何子樹——回傳全部作用中節點
+  /// （物品搬移的候選清單：物品沒有子樹概念，位置選擇器以此列出所有
+  /// 節點；搬回物品目前所在節點為 repository 端的 no-op）。此時不執行
+  /// 節點存在性檢查。
+  ///
   /// Throws [EntityNotFoundException] when [nodeId] is missing or
-  /// soft-deleted.
+  /// soft-deleted (except for the empty id above).
   Future<List<Node>> listMoveTargets(String nodeId);
 
   /// Returns the root-to-node breadcrumb of [nodeId]
