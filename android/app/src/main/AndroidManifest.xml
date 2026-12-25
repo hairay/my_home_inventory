@@ -1,4 +1,16 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    android:installLocation="internalOnly">
+    <!-- 通知權限（Android 13+ 執行期請求，App 層另於設定頁／啟動時以
+         flutter_local_notifications 的 requestNotificationsPermission 請求）。
+         flutter_local_notifications 的外掛 manifest 已含此宣告，此處明列以
+         表達 App 層的權限需求（manifest merger 自動去重）。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- 開機重排每日提醒：接收 BOOT_COMPLETED（僅系統可發送之保護性廣播）。
+         flutter_local_notifications 於重開機後重排其內部排程資料庫亦需此權限
+         （外掛 README 的必要設定）。 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- 僅允許安裝於內部儲存空間：Android 只對內部儲存空間的 App 發送
+         BOOT_COMPLETED（外掛 README 的建議設定；現代裝置預設行為不變）。 -->
     <application
         android:label="my_home_inventory"
         android:name="${applicationName}"
@@ -25,6 +37,31 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- flutter_local_notifications：鬧鐘到點時顯示排程通知（外掛 README
+             的必要設定，缺漏會導致排程通知不顯示）。 -->
+        <receiver
+            android:exported="false"
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
+        <receiver
+            android:exported="false"
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+            </intent-filter>
+        </receiver>
+        <!-- 開機重排每日提醒（P2-7）：重開機清除 AlarmManager 排程後，由本
+             接收器建立背景 FlutterEngine 執行 bootReschedulerMain 重排。接收
+             的 BOOT_COMPLETED 為系統保護性廣播，exported="false" 不對外暴露。 -->
+        <receiver
+            android:exported="false"
+            android:name=".BootReceiver">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+            </intent-filter>
+        </receiver>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
