@@ -51,5 +51,13 @@ void main() {
       expect(res.expiryDate, DateTime(2027, 7, 10));
       expect(res.confidence, OcrConfidence.low);
     });
+
+    test('8-digit date matches standalone but ignores barcode substrings', () {
+      expect(
+        DateOcrParser.parse('EXP 20261201').expiryDate,
+        DateTime(2026, 12, 1),
+      );
+      expect(DateOcrParser.parse('4712026120199').expiryDate, isNull);
+    });
   });
 }

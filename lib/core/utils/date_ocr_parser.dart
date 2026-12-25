@@ -37,7 +37,7 @@ class DateOcrParser {
   static const List<String> _mfgKeywords = ['製造日期', '生產日期', 'MFG', 'MFD'];
 
   static final RegExp _datePattern = RegExp(
-    r'(?:民國\s*)?(\d{2,4})[./\-年](\d{1,2})[./\-月](\d{1,2})日?|(\d{4})(\d{2})(\d{2})',
+    r'(?:民國\s*)?(\d{2,4})[./\-年](\d{1,2})[./\-月](\d{1,2})日?|(?<!\d)(\d{4})(\d{2})(\d{2})(?!\d)',
   );
 
   static final RegExp _shelfLifePattern = RegExp(r'保存期限\s*(\d+)\s*個?月');
