@@ -672,7 +672,7 @@ void main() {
     expect(find.text('新增物品'), findsOneWidget);
   });
 
-  testWidgets('點物品名稱 → 導向 /items/<id> 佔位頁（帶 itemId）', (
+  testWidgets('點物品名稱 → 導向 /items/<id> 物品詳情頁（P2-3 實作）', (
     WidgetTester tester,
   ) async {
     final db = createTestDatabase();
@@ -686,12 +686,19 @@ void main() {
     await tester.tap(find.byKey(Key('item_name_link_${seeded.milk.id}')));
     await tester.pumpAndSettle();
 
+    // P2-3：詳情頁為實作頁——AppBar 標題為物品名稱、頁面主體為詳情內容
+    // （不再顯示佔位訊息）。
     expect(find.byType(ItemDetailPage), findsOneWidget);
     expect(
       tester.widget<ItemDetailPage>(find.byType(ItemDetailPage)).itemId,
       seeded.milk.id,
     );
-    expect(find.textContaining(seeded.milk.id), findsWidgets);
+    expect(
+      tester.widget<Text>(find.byKey(const Key('item_detail_title'))).data,
+      '鮮奶',
+    );
+    expect(find.byKey(const Key('item_detail_body')), findsOneWidget);
+    expect(find.textContaining(seeded.milk.id), findsNothing);
   });
 
   testWidgets('M3：容器頁保留底部殼層與返回鍵；麵包屑點根空間後返回鍵回空間總覽', (WidgetTester tester) async {

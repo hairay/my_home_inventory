@@ -3,10 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:my_home_inventory/core/database/app_database.dart';
 import 'package:my_home_inventory/features/items/data/item_repository_providers.dart';
+import 'package:my_home_inventory/features/items/domain/item_patch.dart';
 import 'package:my_home_inventory/features/items/domain/lot_draft.dart';
+import 'package:my_home_inventory/features/items/domain/lot_patch.dart';
 import 'package:my_home_inventory/features/items/domain/quantity_change.dart';
+import 'package:my_home_inventory/features/trash/data/trash_repository_providers.dart';
 
-/// 物品／批次動作（新增物品、新增批次、批次用完、批次調整）的單一入口。
+/// 物品／批次動作（新增物品、新增批次、批次用完、批次調整、欄位部分
+/// 更新、到期確認、搬移、軟刪除）的單一入口。
 ///
 /// 分層規則：Widget 一律經由此 notifier 操作 repository，不得直接呼叫。
 /// **並發規則：動作不可並發**——表單（新增物品／新增批次 sheet）為 modal
@@ -89,6 +93,58 @@ final class ItemActionsNotifier extends AsyncNotifier<void> {
           .read(itemRepositoryProvider)
           .adjustLotQuantity(lotId, newQuantity),
     );
+  }
+
+  /// 部分更新物品欄位（只送出 present 的欄位；隱藏欄位一律 absent，
+  /// 已存值不變）。成功回傳 true；驗證失敗（名稱空白、提醒天數超界、
+  /// 門檻負數等）或動作失敗回傳 false（state 已轉為 AsyncError）。
+  Future<bool> patchItem(String itemId, ItemPatch patch) {
+    return _runFlag(
+      () => ref.read(itemRepositoryProvider).patchItem(itemId, patch),
+    );
+  }
+
+  /// 部分更新批次欄位（到期日、待確認旗標、單價、購買日期）。
+  /// 成功回傳 true；單價不合法或動作失敗回傳 false。
+  Future<bool> updateLot(String lotId, LotPatch patch) {
+    return _runFlag(
+      () => ref.read(itemRepositoryProvider).updateLot(lotId, patch),
+    );
+  }
+
+  /// 確認批次到期日（`expiry_needs_confirm` → false；PRD §6.1）。
+  /// 成功回傳 true；批次不存在或動作失敗回傳 false。
+  Future<bool> confirmLotExpiry(String lotId) {
+    return _runFlag(
+      () => ref.read(itemRepositoryProvider).confirmLotExpiry(lotId),
+    );
+  }
+
+  /// 搬移物品至 [newNodeId]（寫入 `MOVE` log 並刷新 FTS 位置路徑；搬回
+  /// 目前所在節點為 repository 端 no-op）。成功回傳 true。
+  Future<bool> moveItem(String itemId, String newNodeId) {
+    return _runFlag(
+      () => ref.read(itemRepositoryProvider).moveItem(itemId, newNodeId),
+    );
+  }
+
+  /// 軟刪除物品（移至最近刪除；`TrashRepository.softDeleteItem` 於同
+  /// 交易標記物品與批次、移除 FTS 列並寫入 `SOFT_DELETE` log）。
+  /// 成功回傳 true；物品不存在或動作失敗回傳 false。
+  Future<bool> softDeleteItem(String itemId) {
+    return _runFlag(
+      () => ref.read(trashRepositoryProvider).softDeleteItem(itemId),
+    );
+  }
+
+  /// 布林回傳版的執行殼：成功 true、失敗 false（例外細節保留在
+  /// AsyncError state 與 [FlutterError.reportError]）。
+  Future<bool> _runFlag(Future<void> Function() action) async {
+    final bool? ok = await _run<bool>(() async {
+      await action();
+      return true;
+    });
+    return ok ?? false;
   }
 
   /// 統一執行殼：AsyncLoading → 動作 → AsyncData / AsyncError。

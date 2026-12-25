@@ -30,6 +30,27 @@ void main() {
     );
   });
 
+  test('EntityNotFoundException（Item）→ 「項目已不存在」', () {
+    expect(
+      itemActionErrorMessage(const EntityNotFoundException('Item', 'i1')),
+      '項目已不存在，可能已被刪除',
+    );
+  });
+
+  test('EntityNotFoundException（Node）→ 搬移目標位置分流訊息', () {
+    expect(
+      itemActionErrorMessage(const EntityNotFoundException('Node', 'n1')),
+      '目標位置已不存在，可能已被刪除',
+    );
+  });
+
+  test('EntityNotFoundException（Tag）→ 標籤分流訊息', () {
+    expect(
+      itemActionErrorMessage(const EntityNotFoundException('Tag', 't1')),
+      '標籤已不存在，可能已被刪除',
+    );
+  });
+
   test('ArgumentError → 通用訊息（m7：不逐字暴露內部訊息）', () {
     expect(
       itemActionErrorMessage(
