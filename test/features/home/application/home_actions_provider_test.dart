@@ -10,6 +10,8 @@ import 'package:my_home_inventory/core/database/tables/enums.dart';
 import 'package:my_home_inventory/core/exceptions/domain_exceptions.dart';
 import 'package:my_home_inventory/core/providers/app_providers.dart';
 import 'package:my_home_inventory/features/home/application/home_actions_provider.dart';
+import 'package:my_home_inventory/features/home/application/home_providers.dart'
+    show todayProvider;
 import 'package:my_home_inventory/features/items/data/drift_item_repository.dart';
 import 'package:my_home_inventory/features/items/domain/quantity_change.dart';
 import 'package:my_home_inventory/features/spaces/data/drift_node_repository.dart';
@@ -197,6 +199,70 @@ void main() {
     expect(snoozed, isFalse);
     expect(container.read(homeActionsProvider), isA<AsyncError<void>>());
     expect(reported.single.library, 'home_actions');
+  });
+
+  group('本地日曆日（calendarDate）邊界', () {
+    /// 以「本地時間」的 [clock] 建立 container，驗證今天與「明天再提醒」
+    /// 不受 `toUtc()` 截斷影響（跨日時刻也以本地日曆判定）。
+    ProviderContainer createLocalClockContainer(FixedClock clock) {
+      final ProviderContainer container = ProviderContainer(
+        overrides: <Override>[
+          databaseProvider.overrideWithValue(db),
+          clockProvider.overrideWithValue(clock),
+        ],
+      );
+      addTearDown(container.dispose);
+      return container;
+    }
+
+    test('本地 23:30 → 今天 2026-01-15（保留本地旗標）、明天 2026-01-16', () async {
+      final ItemLot lot = await seedLot();
+      final ProviderContainer container = createLocalClockContainer(
+        FixedClock(DateTime(2026, 1, 15, 23, 30)),
+      );
+
+      // 今天：本地日曆日（isUtc 旗標與時鐘回傳一致，未經 toUtc 位移）。
+      final DateTime today = container.read(todayProvider);
+      expect(today.isUtc, isFalse);
+      expect(today.year, 2026);
+      expect(today.month, 1);
+      expect(today.day, 15);
+
+      final bool snoozed = await container
+          .read(homeActionsProvider.notifier)
+          .snoozeTomorrow(lot.id);
+      expect(snoozed, isTrue);
+      final ItemLot row = (await itemRepo.getLot(lot.id))!;
+      expect(row.snoozeUntil, '2026-01-16');
+    });
+
+    test('跨月：本地 1/31 23:59 → 明天 2026-02-01', () async {
+      final ItemLot lot = await seedLot();
+      final ProviderContainer container = createLocalClockContainer(
+        FixedClock(DateTime(2026, 1, 31, 23, 59)),
+      );
+
+      final bool snoozed = await container
+          .read(homeActionsProvider.notifier)
+          .snoozeTomorrow(lot.id);
+      expect(snoozed, isTrue);
+      final ItemLot row = (await itemRepo.getLot(lot.id))!;
+      expect(row.snoozeUntil, '2026-02-01');
+    });
+
+    test('跨年：本地 2026/12/31 23:59 → 明天 2027-01-01', () async {
+      final ItemLot lot = await seedLot();
+      final ProviderContainer container = createLocalClockContainer(
+        FixedClock(DateTime(2026, 12, 31, 23, 59)),
+      );
+
+      final bool snoozed = await container
+          .read(homeActionsProvider.notifier)
+          .snoozeTomorrow(lot.id);
+      expect(snoozed, isTrue);
+      final ItemLot row = (await itemRepo.getLot(lot.id))!;
+      expect(row.snoozeUntil, '2027-01-01');
+    });
   });
 
   test('undoSnooze 成功：snooze_until 清為 null、UPDATE log clear_snooze', () async {

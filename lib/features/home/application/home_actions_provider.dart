@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:my_home_inventory/core/utils/calendar_date.dart';
 import 'package:my_home_inventory/features/home/application/home_providers.dart';
 import 'package:my_home_inventory/features/items/data/item_repository_providers.dart';
 import 'package:my_home_inventory/features/items/domain/quantity_change.dart';
@@ -56,18 +57,13 @@ final class HomeActionsNotifier extends AsyncNotifier<void> {
   }
 
   /// 右滑「明天再提醒」：把 `snooze_until` 設為「明天」（由
-  /// `todayProvider` 推算，UTC 曆法加一日；不使用 `DateTime.now()`，
+  /// `todayProvider` 推算的本地日曆日曆法加一日；不使用 `DateTime.now()`，
   /// App 回前景時 `todayProvider` 已被重新計算）。回傳是否成功；批次
   /// 不存在時 repository 拋 `EntityNotFoundException`（→ false +
   /// AsyncError），資料庫不變；有動作進行中回傳 false。
   Future<bool> snoozeTomorrow(String lotId) {
     return _runFlag(() {
-      final DateTime today = ref.read(todayProvider);
-      final DateTime tomorrow = DateTime.utc(
-        today.year,
-        today.month,
-        today.day + 1,
-      );
+      final DateTime tomorrow = nextCalendarDate(ref.read(todayProvider));
       return ref.read(itemRepositoryProvider).snoozeLotUntil(lotId, tomorrow);
     });
   }
