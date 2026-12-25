@@ -103,3 +103,14 @@ python tools/test_db_and_ocr.py   # Sprint 0 歷史驗證腳本
   未滿 30 天子孫」的不一致狀態（僅可能由直接 SQL 造成），會拋出例外並回滾整個
   交易，不會部分清理。
 * **TC-BKP-01／03／04（備份）未實作**：備份功能屬 Phase 4。
+* **重開機／安裝更新／快速開機時通知內容可能落後一次**：重開機恢復有
+  兩條並存路徑——`flutter_local_notifications` 外掛自身的
+  `ScheduledNotificationBootReceiver`（重播排程時已固定的舊內容）與
+  自寫 `BootReceiver`（背景引擎重新組成彙整後重排）。開機當下兩者都
+  會觸發，先觸發者決定該次通知內容，可能落後一次（時間正確、不會
+  重複通知）；App 開啟或回前景後由啟動流程重排即刷新。安裝更新
+  （`MY_PACKAGE_REPLACED`）與快速開機（`QUICKBOOT_POWERON`）僅觸發
+  外掛路徑，語意與本條相同。
+* **從最近清單強制停止的 App 收不到開機廣播**（Android 3.1 起 OS 行
+  為，`BOOT_COMPLETED` 不送達已強制停止的 App）：需重新開啟 App 後由
+  啟動流程重排每日提醒。
