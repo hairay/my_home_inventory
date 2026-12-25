@@ -21,11 +21,25 @@ void showQuantityChangeSnackBar(
   required QuantityChange change,
   required String message,
 }) {
-  final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
-  final ProviderContainer container = ProviderScope.containerOf(
-    context,
-    listen: false,
+  showQuantityChangeSnackBarOn(
+    ScaffoldMessenger.of(context),
+    ProviderScope.containerOf(context, listen: false),
+    change: change,
+    message: message,
   );
+}
+
+/// [showQuantityChangeSnackBar] 的低階版本：messenger 與 container 由
+/// 呼叫端**在 await 之前**取得後傳入。
+///
+/// 供「動作完成後列會從清單消失」的場景（如首頁待辦卡片左滑用完）：
+/// SnackBar 需在卡片 widget 可能已卸載後顯示，不能再從 context 查找。
+void showQuantityChangeSnackBarOn(
+  ScaffoldMessengerState messenger,
+  ProviderContainer container, {
+  required QuantityChange change,
+  required String message,
+}) {
   messenger.showSnackBar(
     SnackBar(
       key: const Key('undo_snackbar'),

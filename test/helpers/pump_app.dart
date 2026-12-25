@@ -10,6 +10,7 @@ import 'package:my_home_inventory/app/app.dart';
 import 'package:my_home_inventory/core/database/app_database.dart';
 import 'package:my_home_inventory/core/providers/app_providers.dart';
 import 'package:my_home_inventory/core/services/shared_preferences_store.dart';
+import 'package:my_home_inventory/core/utils/clock.dart';
 
 import 'fixed_clock.dart';
 
@@ -19,29 +20,33 @@ final DateTime kPumpAppDefaultTime = DateTime.utc(2026, 1, 15, 8, 30);
 /// 以 in-memory 資料庫與 mock 偏好值建構 App 環境並 pump。
 ///
 /// * [db]：必填；通常為 `createTestDatabase()` 的 in-memory 資料庫。
-/// * [clock]：注入 [clockProvider]；未提供時用固定時間 [kPumpAppDefaultTime]。
+/// * [clock]：注入 [clockProvider]；未提供時用固定時間
+///   [kPumpAppDefaultTime]。可傳入 `MutableClock` 模擬 App 存活期間
+///   推進時間（跨午夜回前景）。
 /// * [preferences]：經 `SharedPreferences.setMockInitialValues` 餵給
 ///   [SharedPreferencesStore]。
 /// * [router]：未提供時使用 `routerProvider` 的真實路由。
 /// * [overrides]：額外的 Provider 覆寫（合併於基礎覆寫之後，後者優先），
 ///   例如以假實作覆寫 `notificationServiceProvider`。
+///   （注意：不得與內建的 clockProvider 覆寫重複，Riverpod 禁止同一
+///   provider 在同一 container 覆寫兩次——推進時間請改用 [clock]。）
 Future<void> pumpApp(
   WidgetTester tester, {
   required AppDatabase db,
-  FixedClock? clock,
+  Clock? clock,
   Map<String, Object> preferences = const <String, Object>{},
   GoRouter? router,
   List<Override> overrides = const <Override>[],
 }) async {
   SharedPreferences.setMockInitialValues(preferences);
   final SharedPreferences prefs = await SharedPreferences.getInstance();
-  final FixedClock fixedClock = clock ?? FixedClock(kPumpAppDefaultTime);
+  final Clock effectiveClock = clock ?? FixedClock(kPumpAppDefaultTime);
 
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
         databaseProvider.overrideWithValue(db),
-        clockProvider.overrideWithValue(fixedClock),
+        clockProvider.overrideWithValue(effectiveClock),
         preferencesStoreProvider.overrideWith(
           (Ref ref) async => SharedPreferencesStore(prefs),
         ),
