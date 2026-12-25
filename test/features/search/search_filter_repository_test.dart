@@ -613,20 +613,22 @@ void main() {
       expect(_ids(hits), <String>{'i_hit_exp'});
     });
 
-    test('items_fts 殘留重複列不造成結果重複（FTS 基底 GROUP BY item_id）', () async {
+    test('items_fts 殘留重複列不造成結果重複（FTS 基底取每個 item 的最佳 bm25 去重）', () async {
       final db = createTestDatabase();
       final search = DriftSearchRepository(db);
       await _insertNode(db, id: 's1', name: '客廳');
       await _insertItem(db, 'i1', 's1', '保溫瓶');
       await rebuildItemsFts(db);
 
-      // 模擬索引異常：同一 item_id 手動補一列重複的 FTS 列。
+      // 模擬索引異常：同一 item_id 手動補一列重複的 FTS 列（名稱較長、
+      // 排名較差）。
       await db.customStatement(
         'INSERT INTO items_fts (item_id, name, notes, tag_names, location_path) '
         "VALUES ('i1', '保溫瓶備用列', '', '', '客廳')",
       );
 
-      // 兩列皆 MATCH「保溫瓶」：GROUP BY item_id 使候選唯一。
+      // 兩列皆 MATCH「保溫瓶」：只在命中列中以 GROUP BY item_id 取
+      // MIN(bm25)，候選唯一。
       final hits = await search.searchWithFilter(
         '保溫瓶',
         const ItemFilter(),
@@ -634,6 +636,86 @@ void main() {
       );
       expect(hits, hasLength(1));
       expect(hits.single.itemId, 'i1');
+    });
+
+    test('重複列去重後 rank 取最佳命中、location_path 取自最佳排名列（bare column）', () async {
+      final db = createTestDatabase();
+      final search = DriftSearchRepository(db);
+      await _insertNode(db, id: 's1', name: '客廳');
+      await _insertItem(db, 'i1', 's1', '保溫瓶');
+      await rebuildItemsFts(db);
+      // 殘留列：名稱較長（bm25 較差）且 location_path 為舊值。
+      await db.customStatement(
+        'INSERT INTO items_fts (item_id, name, notes, tag_names, location_path) '
+        "VALUES ('i1', '保溫瓶備用列', '', '', '舊位置')",
+      );
+      // 對照：另一件物品，名稱較長 → 排名較差，應排在 i1 之後。
+      await _insertItem(db, 'i2', 's1', '保溫瓶備用列');
+      await rebuildItemsFts(db);
+
+      final rows = await db
+          .customSelect(
+            'SELECT item_id, bm25(items_fts) AS rank FROM items_fts '
+            'WHERE items_fts MATCH ?',
+            variables: <Variable<Object>>[const Variable<String>('"保溫瓶"')],
+          )
+          .get();
+      // 前置：較短名稱的列 bm25 較小（排名較前）。
+      final Map<String, double> ranks = <String, double>{
+        for (final QueryRow row in rows)
+          row.read<String>('item_id'): row.read<double>('rank'),
+      };
+      final double best = ranks['i1']!;
+      final double stale = rows
+          .where((QueryRow row) => row.read<double>('rank') != best)
+          .map((QueryRow row) => row.read<double>('rank'))
+          .first;
+      expect(best, lessThan(stale));
+
+      final hits = await search.searchWithFilter(
+        '保溫瓶',
+        const ItemFilter(),
+        now: _now,
+      );
+
+      expect(hits.map((SearchHit hit) => hit.itemId).toList(), ['i1', 'i2']);
+      // 位置麵包屑來自 i1 的最佳排名列（非殘留列的「舊位置」）。
+      expect(hits.first.locationPath, '客廳');
+    });
+
+    test('最小 rowid 的殘留列不匹配查詢時，物品仍可被搜尋（去重只看命中列）', () async {
+      final db = createTestDatabase();
+      final search = DriftSearchRepository(db);
+      await _insertNode(db, id: 's1', name: '客廳');
+      await _insertItem(db, 'i1', 's1', '保溫瓶');
+      await rebuildItemsFts(db);
+
+      // 物品改名後索引未同步：rowid 較小的舊列仍是舊名稱，另補一列新名稱。
+      await db.customStatement(
+        "UPDATE items SET name = '保溫瓶大' WHERE id = 'i1'",
+      );
+      await db.customStatement(
+        'INSERT INTO items_fts (item_id, name, notes, tag_names, location_path) '
+        "VALUES ('i1', '保溫瓶大', '', '', '客廳')",
+      );
+
+      // 查詢新名稱：只有 rowid 較大的新列匹配；去重不看未命中的舊列，
+      // 物品不會被隱藏。
+      final hits = await search.searchWithFilter(
+        '保溫瓶大',
+        const ItemFilter(),
+        now: _now,
+      );
+      expect(_ids(hits), <String>{'i1'});
+      expect(hits.single.name, '保溫瓶大');
+
+      // 查詢舊名稱：舊列仍匹配，同樣找得到（且不重複）。
+      final staleHits = await search.searchWithFilter(
+        '保溫瓶',
+        const ItemFilter(),
+        now: _now,
+      );
+      expect(_ids(staleHits), <String>{'i1'});
     });
 
     test('自訂提醒天數 30：今天 +10 天列入快到期，hit 帶出 remindDaysBefore', () async {
@@ -771,19 +853,28 @@ void main() {
       expect(await detachEvent, isEmpty);
     });
 
-    test('searchWithFilter 委派 watchWithFilter 的第一筆結果', () async {
+    test('searchWithFilter 為獨立一次性查詢，結果與 watchWithFilter 首筆一致', () async {
       final db = createTestDatabase();
       final search = DriftSearchRepository(db);
       await _insertNode(db, id: 's1', name: '客廳');
       await _insertItem(db, 'i1', 's1', '保溫瓶');
       await rebuildItemsFts(db);
 
-      final hits = await search.searchWithFilter(
+      // 一次性查詢：回傳 Future，不訂閱 stream。
+      final List<SearchHit> hits = await search.searchWithFilter(
         '保溫瓶',
         const ItemFilter(),
         now: _now,
       );
       expect(_ids(hits), <String>{'i1'});
+
+      // 與即時串流的首筆結果一致。
+      final List<SearchHit> firstEvent = await search
+          .watchWithFilter('保溫瓶', const ItemFilter(), now: _now)
+          .first;
+      expect(_ids(firstEvent), _ids(hits));
+      expect(firstEvent.single.name, hits.single.name);
+      expect(firstEvent.single.locationPath, hits.single.locationPath);
     });
   });
 }

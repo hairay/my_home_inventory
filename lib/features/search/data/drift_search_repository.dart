@@ -125,12 +125,22 @@ class DriftSearchRepository implements SearchRepository {
   /// （總量、有庫存批次的最早到期日），套用篩選條件後排序取前 [_limit]
   /// 筆。
   ///
-  /// FTS 路由以 NOT EXISTS 取每個 item_id 的一列（最小 rowid）：即使
-  /// `items_fts` 因歷史因素殘留同一 item_id 的重複列，候選也不重複。
-  /// FTS5 輔助函式（bm25）不得出現於 aggregate／window 查詢（SQLite 全
-  /// 語句層級限制，`GROUP BY item_id` 不可行），NOT EXISTS 為普通查詢，
-  /// bm25 維持合法且排序正常；外層因此不再 join `items_fts`，location
-  /// 麵包屑改由各路由的 base 直接輸出。
+  /// FTS 路由的基底（別名 `d`）：只在 **MATCH 命中列** 中以
+  /// `GROUP BY item_id` 取 `MIN(bm25)` 去重——每個 item_id 恰一列、排名為
+  /// 其最佳命中。`items_fts` 即使因歷史因素殘留同一 item_id 的重複列，
+  /// 候選也不重複；且去重不看未命中的列，最小 rowid 的殘留列若不匹配
+  /// 查詢，物品仍可被搜尋（不會被隱藏）。
+  ///
+  /// FTS5 輔助函式（bm25）不得直接出現於 aggregate 查詢（SQLite 限制：
+  /// `unable to use function bm25 in the requested context`）。bm25 置於
+  /// 最內層子查詢，其 `LIMIT -1`（即不設上限）阻止查詢扁平化把它併入外層
+  /// 的 GROUP BY（EXPLAIN QUERY PLAN 中子查詢為獨立的 CO-ROUTINE），故
+  /// 中間層的聚合合法。
+  ///
+  /// `location_path` 為該聚合查詢的 bare column：SQLite 對「查詢中恰有
+  /// 一個 min()／max()」的聚合保證 bare column 取值自帶有該最小值的輸入
+  /// 列，故位置麵包屑來自最佳排名的命中列；外層因此不再 join
+  /// `items_fts`，location 麵包屑改由各路由的 base 直接輸出。
   ///
   /// 所有值一律以 [Variable] 繫結；SQL 內僅內插固定的表名／欄名片段與
   /// 依集合大小產生的 `?` 佔位符（tagIds 的 IN 清單）。
@@ -149,15 +159,16 @@ class DriftSearchRepository implements SearchRepository {
     if (route == SearchRoute.ftsTrigram) {
       variables.add(Variable<Object>(escapeFtsPhrase(rawQuery.trim())));
       baseSql =
-          'SELECT f.item_id AS item_id, '
-          'bm25(items_fts) AS rank, '
-          'f.location_path AS location_path '
-          'FROM items_fts f '
+          'SELECT d.item_id AS item_id, d.rank AS rank, '
+          'd.location_path AS location_path '
+          'FROM ('
+          'SELECT item_id, MIN(r) AS rank, location_path FROM ('
+          'SELECT item_id, bm25(items_fts) AS r, location_path '
+          'FROM items_fts '
           'WHERE items_fts MATCH ? '
-          'AND NOT EXISTS ('
-          'SELECT 1 FROM items_fts g '
-          'WHERE g.item_id = f.item_id AND g.rowid < f.rowid'
-          ')';
+          'LIMIT -1'
+          ') GROUP BY item_id'
+          ') d';
       orderSql = 'b.rank, i.name, i.id';
     } else if (route == SearchRoute.like) {
       final String pattern = '%${escapeLikePattern(rawQuery.trim())}%';
