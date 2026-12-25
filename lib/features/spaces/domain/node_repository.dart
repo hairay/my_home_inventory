@@ -9,15 +9,28 @@ import 'package:my_home_inventory/core/database/tables/enums.dart';
 abstract class NodeRepository {
   /// Creates a root-level space (`parent_id` NULL,
   /// `material_path = '/<id>/'`).
-  Future<Node> createSpace(String name, TemplateType templateType);
+  ///
+  /// [iconName] and [colorHex] are optional overrides of the template's
+  /// default icon and color (`nodes.icon_name` / `nodes.color_hex`).
+  Future<Node> createSpace(
+    String name,
+    TemplateType templateType, {
+    String? iconName,
+    String? colorHex,
+  });
 
   /// Creates a container below the active node [parentId]
   /// (`material_path = parent.material_path + '<id>/'`).
+  ///
+  /// [iconName] and [colorHex] are optional overrides of the template's
+  /// default icon and color (`nodes.icon_name` / `nodes.color_hex`).
   Future<Node> createContainer(
     String parentId,
     String name,
     TemplateType templateType, {
     int sortOrder = 0,
+    String? iconName,
+    String? colorHex,
   });
 
   /// Returns the active node with [id], or null when it is missing or
@@ -48,4 +61,39 @@ abstract class NodeRepository {
   /// Renames [nodeId] and refreshes the FTS location breadcrumbs of its
   /// subtree in the same transaction.
   Future<void> renameNode(String nodeId, String name);
+
+  /// Live query of the number of active items inside the subtree of [nodeId]
+  /// (nested containers included). Emits a new value whenever items or nodes
+  /// change.
+  Stream<int> watchSubtreeItemCount(String nodeId);
+
+  /// Lists every active node (spaces and containers) that [nodeId] could be
+  /// moved or its items moved into: itself and its descendants are excluded
+  /// via a `material_path` prefix comparison (`substr`, never `LIKE` so that
+  /// `_` and `%` stay plain text). Ordered by the owning space's `sort_order`
+  /// and name, then by path.
+  ///
+  /// Throws [EntityNotFoundException] when [nodeId] is missing or
+  /// soft-deleted.
+  Future<List<Node>> listMoveTargets(String nodeId);
+
+  /// Returns the root-to-node breadcrumb of [nodeId]
+  /// (e.g. `書房 / 書櫃 / 相簿`); an empty string when the node is missing,
+  /// soft-deleted or its ancestor chain is broken.
+  Future<String> getBreadcrumb(String nodeId);
+
+  /// Moves every active item inside the subtree of [fromNodeId] into
+  /// [toNodeId] (flattened into the target node), in one transaction.
+  ///
+  /// Each moved item gets a `MOVE` audit log (`from_node_id` = its original
+  /// node, `to_node_id` = the target) and an FTS refresh. Returns the number
+  /// of moved items (0 when the subtree holds no items).
+  ///
+  /// Both nodes must exist and be active ([EntityNotFoundException]); the
+  /// target must not lie inside the source subtree
+  /// ([InvalidMoveException] — it is about to be deleted).
+  Future<int> moveItemsAway({
+    required String fromNodeId,
+    required String toNodeId,
+  });
 }
