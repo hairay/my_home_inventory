@@ -3,10 +3,12 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:my_home_inventory/core/constants.dart';
+import 'package:my_home_inventory/core/database/app_database.dart';
 import 'package:my_home_inventory/core/providers/settings_providers.dart';
 import 'package:my_home_inventory/features/settings/application/index_rebuild_provider.dart';
 import 'package:my_home_inventory/features/settings/application/maintenance_provider.dart';
 import 'package:my_home_inventory/features/settings/presentation/settings_labels.dart';
+import 'package:my_home_inventory/features/tags/application/tag_providers.dart';
 import 'package:my_home_inventory/features/trash/application/trash_providers.dart';
 import 'package:my_home_inventory/features/trash/domain/trash_repository.dart'
     show DeletedBatchInfo;
@@ -15,11 +17,12 @@ import 'package:my_home_inventory/features/trash/domain/trash_repository.dart'
 ///
 /// 1. 提醒設定 → `/settings/reminders`（顯示開啟／關閉與每日 HH:mm）
 /// 2. 欄位顯示 → `/settings/fields`（顯示已關閉欄位數）
-/// 3. 最近刪除 → `/settings/trash`（顯示批次數）
-/// 4. 資料清理：「立即執行」（確認後 `purgeExpired` + 無引用檔案清理）
+/// 3. 標籤管理 → `/settings/tags`（顯示標籤數）
+/// 4. 最近刪除 → `/settings/trash`（顯示批次數）
+/// 5. 資料清理：「立即執行」（確認後 `purgeExpired` + 無引用檔案清理）
 ///    與最近一次（自動／手動）結果摘要
-/// 5. 重建搜尋索引：確認後清空並重建 `items_fts`
-/// 6. 本機備份、CSV/Excel 匯出匯入：Phase 4 提供的佔位列
+/// 6. 重建搜尋索引：確認後清空並重建 `items_fts`
+/// 7. 本機備份、CSV/Excel 匯出匯入：Phase 4 提供的佔位列
 ///
 /// 備份（P4）、BYOK AI（P3）、語言與主題不在本切片範圍。
 final class SettingsPage extends ConsumerWidget {
@@ -60,6 +63,7 @@ final class SettingsPage extends ConsumerWidget {
           const _SectionHeader(title: '一般'),
           _ReminderTile(onTap: () => context.push('/settings/reminders')),
           _FieldVisibilityTile(onTap: () => context.push('/settings/fields')),
+          _TagManagementTile(onTap: () => context.push('/settings/tags')),
           _TrashTile(onTap: () => context.push('/settings/trash')),
           const _SectionHeader(title: '資料維護'),
           _MaintenanceTile(
@@ -197,6 +201,31 @@ final class _FieldVisibilityTile extends ConsumerWidget {
       key: const Key('settings_tile_fields'),
       leading: const Icon(Icons.tune),
       title: const Text('欄位顯示'),
+      subtitle: Text(subtitle),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: onTap,
+    );
+  }
+}
+
+/// 「標籤管理」列：摘要為作用中標籤數。
+final class _TagManagementTile extends ConsumerWidget {
+  const _TagManagementTile({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final AsyncValue<List<Tag>> tagsAsync = ref.watch(activeTagsProvider);
+    final String subtitle = tagsAsync.when(
+      data: (List<Tag> tags) => tagCountLabel(tags.length),
+      loading: () => '載入中…',
+      error: (Object error, StackTrace stackTrace) => '載入標籤失敗',
+    );
+    return ListTile(
+      key: const Key('settings_tile_tags'),
+      leading: const Icon(Icons.label_outline),
+      title: const Text('標籤管理'),
       subtitle: Text(subtitle),
       trailing: const Icon(Icons.chevron_right),
       onTap: onTap,

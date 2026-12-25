@@ -12,6 +12,7 @@ import 'package:my_home_inventory/features/settings/presentation/reminder_settin
 import 'package:my_home_inventory/features/settings/presentation/settings_page.dart';
 import 'package:my_home_inventory/features/spaces/presentation/container_page.dart';
 import 'package:my_home_inventory/features/spaces/presentation/spaces_page.dart';
+import 'package:my_home_inventory/features/tags/presentation/tag_settings_page.dart';
 import 'package:my_home_inventory/features/trash/presentation/trash_page.dart';
 
 /// App 導航路由表。
@@ -107,6 +108,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/settings/fields',
         builder: (BuildContext context, GoRouterState state) =>
             const FieldVisibilityPage(),
+      ),
+      GoRoute(
+        path: '/settings/tags',
+        builder: (BuildContext context, GoRouterState state) =>
+            const TagSettingsPage(),
       ),
       GoRoute(
         path: '/settings/trash',

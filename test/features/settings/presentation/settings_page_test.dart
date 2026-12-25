@@ -22,11 +22,15 @@ import 'package:my_home_inventory/features/settings/presentation/field_visibilit
 import 'package:my_home_inventory/features/settings/presentation/reminder_settings_page.dart';
 import 'package:my_home_inventory/features/settings/presentation/settings_page.dart';
 import 'package:my_home_inventory/features/spaces/data/drift_node_repository.dart';
+import 'package:my_home_inventory/features/tags/data/drift_tag_repository.dart';
+import 'package:my_home_inventory/features/tags/data/tag_repository_providers.dart';
+import 'package:my_home_inventory/features/tags/presentation/tag_settings_page.dart';
 import 'package:my_home_inventory/features/trash/data/drift_trash_repository.dart';
 import 'package:my_home_inventory/features/trash/data/trash_repository_providers.dart';
 import 'package:my_home_inventory/features/trash/domain/trash_repository.dart';
 import 'package:my_home_inventory/features/trash/presentation/trash_page.dart';
 
+import '../../../helpers/fake_tag_repository.dart';
 import '../../../helpers/fake_trash_repository.dart';
 import '../../../helpers/fixed_clock.dart';
 import '../../../helpers/pump_app.dart';
@@ -140,7 +144,7 @@ Future<void> goBack(WidgetTester tester) async {
 
 void main() {
   group('導向', () {
-    testWidgets('三個入口分別導向提醒／欄位顯示／最近刪除頁面', (WidgetTester tester) async {
+    testWidgets('四個入口分別導向提醒／欄位顯示／標籤管理／最近刪除頁面', (WidgetTester tester) async {
       useTallSurface(tester);
       final db = createTestDatabase();
       addTearDown(() => disposeTreeBeforeClose(tester));
@@ -151,6 +155,7 @@ void main() {
       final List<(Key, Type)> routes = <(Key, Type)>[
         (const Key('settings_tile_reminders'), ReminderSettingsPage),
         (const Key('settings_tile_fields'), FieldVisibilityPage),
+        (const Key('settings_tile_tags'), TagSettingsPage),
         (const Key('settings_tile_trash'), TrashPage),
       ];
       for (final (Key tileKey, Type pageType) in routes) {
@@ -164,10 +169,17 @@ void main() {
   });
 
   group('摘要文字', () {
-    testWidgets('顯示提醒開啟 08:00、欄位關閉數與批次數', (WidgetTester tester) async {
+    testWidgets('顯示提醒開啟 08:00、欄位關閉數、標籤數與批次數', (WidgetTester tester) async {
       useTallSurface(tester);
       final db = createTestDatabase();
       addTearDown(() => disposeTreeBeforeClose(tester));
+      final DriftTagRepository tags = DriftTagRepository(
+        db,
+        clock: FixedClock(kPumpAppDefaultTime),
+      );
+      await tags.findOrCreateTag('露營用品');
+      await tags.findOrCreateTag('證件');
+      await tags.findOrCreateTag('書籍');
       // 一個軟刪除批次（置物櫃子樹）。
       final DriftNodeRepository nodes = DriftNodeRepository(
         db,
@@ -206,6 +218,7 @@ void main() {
 
       expect(find.text('開啟 · 每日 08:00'), findsOneWidget);
       expect(find.text('已關閉 2 個欄位'), findsOneWidget);
+      expect(find.text('3 個標籤'), findsOneWidget);
       expect(find.text('1 個批次'), findsOneWidget);
     });
 
@@ -224,6 +237,7 @@ void main() {
 
       expect(find.text('已關閉'), findsOneWidget);
       expect(find.text('全部欄位皆顯示'), findsOneWidget);
+      expect(find.text('0 個標籤'), findsOneWidget);
       expect(find.text('最近刪除是空的'), findsOneWidget);
     });
   });
@@ -606,6 +620,13 @@ void main() {
         db: db,
         preferencesStore: ThrowingPreferencesStore(),
         overrides: <Override>[
+          tagRepositoryProvider.overrideWithValue(
+            DelegatingTagRepository(
+              DriftTagRepository(db),
+              watchActiveTagsOverride: () =>
+                  Stream<List<Tag>>.error(StateError('測試用：標籤載入失敗')),
+            ),
+          ),
           trashRepositoryProvider.overrideWithValue(
             DelegatingTrashRepository(
               DriftTrashRepository(db),
@@ -621,6 +642,7 @@ void main() {
 
       // 提醒設定與欄位顯示皆由偏好載入 → 各顯示一次「載入設定失敗」。
       expect(find.text('載入設定失敗'), findsNWidgets(2));
+      expect(find.text('載入標籤失敗'), findsOneWidget);
       expect(find.text('載入最近刪除失敗'), findsOneWidget);
       // 其餘列（資料清理、重建索引、佔位列）不受影響。
       expect(find.text('資料清理'), findsOneWidget);

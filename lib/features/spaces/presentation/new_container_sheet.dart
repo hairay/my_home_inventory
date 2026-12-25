@@ -2,8 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:my_home_inventory/core/database/tables/enums.dart';
+import 'package:my_home_inventory/core/widgets/name_dialog.dart';
 import 'package:my_home_inventory/features/spaces/application/node_actions_provider.dart';
-import 'package:my_home_inventory/features/spaces/presentation/rename_node_dialog.dart';
 
 /// 「新增容器」流程：名稱對話框（空白值由對話框擋下）→
 /// `createContainer(parentId, name, TemplateType.custom)`。

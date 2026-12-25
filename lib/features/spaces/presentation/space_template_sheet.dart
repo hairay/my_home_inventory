@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:my_home_inventory/core/database/tables/enums.dart';
+import 'package:my_home_inventory/core/widgets/name_dialog.dart';
 import 'package:my_home_inventory/features/spaces/domain/space_template_data.dart';
-import 'package:my_home_inventory/features/spaces/presentation/rename_node_dialog.dart';
 import 'package:my_home_inventory/features/spaces/presentation/space_template.dart';
 
 /// 「新增空間」範本選擇流程：4×2 顯示 8 大範本，點選後跳出名稱對話框
