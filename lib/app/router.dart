@@ -54,6 +54,17 @@ final routerProvider = Provider<GoRouter>((ref) {
                 path: '/spaces',
                 builder: (BuildContext context, GoRouterState state) =>
                     const SpacesPage(),
+                // M3：容器內容頁為空間總覽的子路由（branch 內堆疊）——
+                // 保留底部殼層與分頁狀態、AppBar 返回鍵可回上一層；
+                // 麵包屑 `context.go('/spaces/<id>')` 使 branch 堆疊為
+                // [總覽, 容器]。
+                routes: <RouteBase>[
+                  GoRoute(
+                    path: ':nodeId',
+                    builder: (BuildContext context, GoRouterState state) =>
+                        ContainerPage(nodeId: state.pathParameters['nodeId']!),
+                  ),
+                ],
               ),
             ],
           ),
@@ -76,11 +87,6 @@ final routerProvider = Provider<GoRouter>((ref) {
             ],
           ),
         ],
-      ),
-      GoRoute(
-        path: '/spaces/:nodeId',
-        builder: (BuildContext context, GoRouterState state) =>
-            ContainerPage(nodeId: state.pathParameters['nodeId']!),
       ),
       GoRoute(
         path: '/items/:itemId',

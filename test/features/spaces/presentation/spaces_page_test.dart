@@ -200,7 +200,7 @@ void main() {
     expect(count.read<int>('cnt'), 0);
   });
 
-  testWidgets('點卡片 → 導向 /spaces/<nodeId>（ContainerPage 佔位且 nodeId 正確）', (
+  testWidgets('點卡片 → 導向 /spaces/<nodeId>（容器內容頁帶 nodeId、標題為空間名）', (
     WidgetTester tester,
   ) async {
     final db = createTestDatabase();
@@ -217,6 +217,13 @@ void main() {
       tester.widget<ContainerPage>(find.byType(ContainerPage)).nodeId,
       space.id,
     );
-    expect(find.textContaining(space.id), findsWidgets);
+    // P2-2 起佔位頁由容器內容頁取代：標題與麵包屑顯示空間名。
+    final Text title = tester.widget<Text>(
+      find.byKey(const Key('container_page_title')),
+    );
+    expect(title.data, '客廳');
+    expect(find.byKey(Key('breadcrumb_${space.id}')), findsOneWidget);
+    // M3：容器頁為 spaces branch 子路由 → 底部殼層仍可見。
+    expect(find.byKey(const Key('shell_tab_1')), findsOneWidget);
   });
 }
