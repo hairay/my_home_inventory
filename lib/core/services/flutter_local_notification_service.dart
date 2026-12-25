@@ -27,8 +27,8 @@ import 'package:my_home_inventory/core/interfaces/digest_summary.dart';
 import 'package:my_home_inventory/core/interfaces/notification_service.dart';
 import 'package:my_home_inventory/core/model/reminder_settings.dart';
 import 'package:my_home_inventory/core/utils/clock.dart';
-import 'package:my_home_inventory/features/reminders/domain/digest_text.dart';
-import 'package:my_home_inventory/features/reminders/domain/next_fire_time.dart';
+import 'package:my_home_inventory/core/utils/digest_text.dart';
+import 'package:my_home_inventory/core/utils/next_fire_time.dart';
 
 /// 每日彙整通知的單一 notification id。
 const int kDailyDigestNotificationId = 1;

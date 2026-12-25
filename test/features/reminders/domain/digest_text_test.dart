@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:my_home_inventory/core/interfaces/digest_summary.dart';
-import 'package:my_home_inventory/features/reminders/domain/digest_text.dart';
+import 'package:my_home_inventory/core/utils/digest_text.dart';
 
 /// `digestBody` 文案測試：全 0 與混合文案。
 void main() {

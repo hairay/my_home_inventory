@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:my_home_inventory/features/reminders/domain/next_fire_time.dart';
+import 'package:my_home_inventory/core/utils/next_fire_time.dart';
 
 /// `nextFireTime` 的邊界測試：07:59／08:00／08:01／23:59、跨日、
 /// 跨月（1/31 → 2/1）、跨年（12/31 → 1/1）。

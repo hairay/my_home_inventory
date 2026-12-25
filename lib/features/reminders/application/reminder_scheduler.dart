@@ -28,7 +28,7 @@ import 'package:my_home_inventory/features/items/domain/due_card_classifier.dart
 import 'package:my_home_inventory/features/items/domain/item_repository.dart';
 import 'package:my_home_inventory/core/interfaces/digest_summary.dart';
 import 'package:my_home_inventory/features/reminders/domain/digest_composer.dart';
-import 'package:my_home_inventory/features/reminders/domain/next_fire_time.dart';
+import 'package:my_home_inventory/core/utils/next_fire_time.dart';
 
 /// 提醒設定的讀取函式（正式環境讀 `reminderSettingsProvider` 的偏好值；
 /// 測試注入假讀取）。

@@ -6,7 +6,7 @@ import 'package:my_home_inventory/core/model/reminder_settings.dart';
 import 'package:my_home_inventory/core/utils/iso_date.dart';
 import 'package:my_home_inventory/features/items/domain/due_card.dart';
 import 'package:my_home_inventory/features/reminders/application/reminder_scheduler.dart';
-import 'package:my_home_inventory/features/reminders/domain/digest_text.dart';
+import 'package:my_home_inventory/core/utils/digest_text.dart';
 
 import '../../../helpers/fake_item_repository.dart';
 import '../../../helpers/fake_notification_service.dart';
