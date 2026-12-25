@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 // `Override` 自 Riverpod 3.5 起改由 misc.dart 匯出。
 import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +14,7 @@ import 'package:my_home_inventory/core/database/tables/enums.dart';
 import 'package:my_home_inventory/core/exceptions/domain_exceptions.dart';
 import 'package:my_home_inventory/features/home/presentation/home_page.dart';
 import 'package:my_home_inventory/features/items/data/drift_item_repository.dart';
+import 'package:my_home_inventory/features/settings/application/maintenance_provider.dart';
 import 'package:my_home_inventory/features/spaces/data/drift_node_repository.dart';
 import 'package:my_home_inventory/features/trash/data/drift_trash_repository.dart';
 import 'package:my_home_inventory/features/trash/data/trash_repository_providers.dart';
@@ -334,5 +336,49 @@ void main() {
     expect(find.text('載入最近刪除失敗，請稍後再試'), findsOneWidget);
     expect(find.byKey(const Key('trash_empty')), findsNothing);
     expect(find.byKey(const Key('trash_batch_list')), findsNothing);
+  });
+
+  testWidgets('已超過保留期的批次由 App 啟動清理永久清除，不會出現在最近刪除', (WidgetTester tester) async {
+    final db = createTestDatabase();
+    addTearDown(() => disposeTreeBeforeClose(tester));
+    // 於「今天」的 31 天前軟刪除（pumpApp 的時鐘＝今天）。
+    final DateTime expiredAt = kPumpAppDefaultTime.subtract(
+      const Duration(days: 31),
+    );
+    final DriftNodeRepository nodes = DriftNodeRepository(
+      db,
+      clock: FixedClock(expiredAt),
+    );
+    final DriftItemRepository items = DriftItemRepository(
+      db,
+      clock: FixedClock(expiredAt),
+    );
+    final String spaceId = (await nodes.createSpace(
+      '書房',
+      TemplateType.custom,
+    )).id;
+    final Item album = await items.createItem(nodeId: spaceId, name: '相簿');
+    final SoftDeleteResult expired = await DriftTrashRepository(
+      db,
+      clock: FixedClock(expiredAt),
+    ).softDeleteItem(album.id);
+
+    // App 啟動時自動清理（purgeExpired，時鐘＝今天）→ 批次永久清除。
+    await pumpApp(tester, db: db);
+    await openTrashPage(tester);
+
+    final BuildContext context = tester.element(find.byType(TrashPage));
+    final MaintenanceSummary? startup = ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(lastMaintenanceProvider).value;
+    expect(startup?.trigger, MaintenanceTrigger.startup);
+    expect(startup?.purge.purgedItems, 1);
+    expect(find.byKey(Key('trash_batch_${expired.batchId}')), findsNothing);
+    expect(find.byKey(const Key('trash_empty')), findsOneWidget);
+    final QueryRow rows = await db
+        .customSelect('SELECT COUNT(*) AS n FROM items')
+        .getSingle();
+    expect(rows.read<int>('n'), 0);
   });
 }

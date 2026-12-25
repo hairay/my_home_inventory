@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -5,6 +7,8 @@ import 'package:my_home_inventory/app/router.dart';
 import 'package:my_home_inventory/features/home/application/home_providers.dart';
 import 'package:my_home_inventory/features/search/application/search_providers.dart'
     show searchResultsProvider;
+import 'package:my_home_inventory/features/settings/application/maintenance_provider.dart'
+    show lastMaintenanceProvider;
 
 /// App 根元件：MaterialApp.router + zh-TW 本地化 + Material 3（teal seed）。
 ///
@@ -18,6 +22,9 @@ import 'package:my_home_inventory/features/search/application/search_providers.d
 /// `dueLotCardsProvider`）並刷新 `lowStockItemsProvider`，使待辦卡片
 /// 分類與「明天再提醒」以新的日期推算（`snoozeTomorrow` 經
 /// `ref.read(todayProvider)` 取得新值）。
+///
+/// 啟動時另於背景自動執行一次資料清理（`lastMaintenanceProvider`，
+/// DATABASE_DESIGN.md §4.3）：不阻塞 UI，失敗只上報不崩潰。
 final class MyHomeInventoryApp extends ConsumerStatefulWidget {
   const MyHomeInventoryApp({super.key});
 
@@ -33,6 +40,18 @@ final class _MyHomeInventoryAppState extends ConsumerState<MyHomeInventoryApp> {
   void initState() {
     super.initState();
     _lifecycleListener = AppLifecycleListener(onResume: _onResumed);
+    // 啟動清理延後到首幀建構之後（microtask），避免在建構期間變更
+    // provider 狀態；`runAtStartup` 自行吸收失敗（僅上報），此處不 await。
+    unawaited(Future<void>.microtask(_runStartupMaintenance));
+  }
+
+  /// App 啟動時自動執行一次資料清理（每個 ProviderContainer 僅一次）。
+  Future<void> _runStartupMaintenance() async {
+    // microtask 執行時根元件可能已卸載（極短生命週期），不得再讀取 ref。
+    if (!mounted) {
+      return;
+    }
+    await ref.read(lastMaintenanceProvider.notifier).runAtStartup();
   }
 
   /// 回前景：「今天」可能已改變（跨午夜），重新計算日期相關 provider。

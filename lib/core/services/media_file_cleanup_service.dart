@@ -58,6 +58,22 @@ class MediaFileCleanupService {
     Directory baseDir,
     Iterable<String> relativePaths,
   ) async {
+    final deleted = <String>[];
+    final keptReferenced = <String>[];
+    final missing = <String>[];
+    final failed = <String, String>{};
+
+    // 無任何待處理路徑（例如啟動時沒有過期資料）：直接回傳空結果，
+    // 不解析基底目錄、不做任何檔案系統存取。
+    if (relativePaths.isEmpty) {
+      return FileCleanupResult(
+        deleted: deleted,
+        keptReferenced: keptReferenced,
+        missing: missing,
+        failed: failed,
+      );
+    }
+
     final base = Directory(p.normalize(p.absolute(baseDir.path)));
     final textualPrefix = base.path.endsWith(p.separator)
         ? base.path
@@ -77,11 +93,6 @@ class MediaFileCleanupService {
     final resolvedPrefix = resolvedBasePath.endsWith(p.separator)
         ? resolvedBasePath
         : '$resolvedBasePath${p.separator}';
-
-    final deleted = <String>[];
-    final keptReferenced = <String>[];
-    final missing = <String>[];
-    final failed = <String, String>{};
 
     for (final rawPath in relativePaths) {
       // 1) Path safety: reject absolute paths and `..` escapes before any

@@ -9,6 +9,7 @@ import 'package:my_home_inventory/core/providers/app_providers.dart';
 import 'package:my_home_inventory/core/providers/settings_providers.dart';
 import 'package:my_home_inventory/core/utils/iso_date.dart';
 import 'package:my_home_inventory/core/utils/quantity_format.dart';
+import 'package:my_home_inventory/core/widgets/field_visibility_sheet.dart';
 import 'package:my_home_inventory/features/items/application/item_actions_provider.dart';
 import 'package:my_home_inventory/features/items/application/item_error_messages.dart';
 import 'package:my_home_inventory/features/items/application/item_providers.dart';
@@ -16,7 +17,6 @@ import 'package:my_home_inventory/features/items/presentation/inventory_log_list
 import 'package:my_home_inventory/features/items/presentation/item_edit_sheet.dart';
 import 'package:my_home_inventory/features/items/presentation/lot_list.dart';
 import 'package:my_home_inventory/features/items/presentation/tag_manager_sheet.dart';
-import 'package:my_home_inventory/features/settings/presentation/field_visibility_sheet.dart';
 import 'package:my_home_inventory/features/spaces/presentation/node_picker_sheet.dart';
 import 'package:my_home_inventory/features/tags/application/tag_actions_provider.dart';
 

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // `Override` 自 Riverpod 3.5 起改由 misc.dart 匯出。
 import 'package:flutter_riverpod/misc.dart';
@@ -8,11 +10,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:my_home_inventory/app/app.dart';
 import 'package:my_home_inventory/core/database/app_database.dart';
+import 'package:my_home_inventory/core/interfaces/preferences_store.dart';
 import 'package:my_home_inventory/core/providers/app_providers.dart';
 import 'package:my_home_inventory/core/services/shared_preferences_store.dart';
 import 'package:my_home_inventory/core/utils/clock.dart';
+import 'package:my_home_inventory/features/settings/application/maintenance_provider.dart'
+    show mediaBaseDirectoryProvider;
 
 import 'fixed_clock.dart';
+import 'test_database.dart' show deleteTempDirectory;
 
 /// 測試用預設固定時間（2026-01-15 08:30 UTC）。
 final DateTime kPumpAppDefaultTime = DateTime.utc(2026, 1, 15, 8, 30);
@@ -26,21 +32,39 @@ final DateTime kPumpAppDefaultTime = DateTime.utc(2026, 1, 15, 8, 30);
 /// * [preferences]：經 `SharedPreferences.setMockInitialValues` 餵給
 ///   [SharedPreferencesStore]。
 /// * [router]：未提供時使用 `routerProvider` 的真實路由。
+/// * [preferencesStore]：覆寫 `preferencesStoreProvider` 的偏好儲存實作
+///   （預設為以 [preferences] 餵入的 [SharedPreferencesStore]；供驗證
+///   偏好載入失敗等情境）。
 /// * [overrides]：額外的 Provider 覆寫（合併於基礎覆寫之後，後者優先），
 ///   例如以假實作覆寫 `notificationServiceProvider`。
-///   （注意：不得與內建的 clockProvider 覆寫重複，Riverpod 禁止同一
-///   provider 在同一 container 覆寫兩次——推進時間請改用 [clock]。）
+///   （注意：不得與內建的 clockProvider／preferencesStoreProvider／
+///   mediaBaseDirectoryProvider 覆寫重複，Riverpod 禁止同一 provider 在
+///   同一 container 覆寫兩次——推進時間請改用 [clock]、替換偏好儲存請改用
+///   [preferencesStore]。）
+///
+/// App 初始化時會自動執行一次啟動清理（`lastMaintenanceProvider`），
+/// 故 [mediaBaseDirectoryProvider] 一律覆寫為本測試專屬的暫存目錄
+/// （不依賴 path_provider 平台通道，也不碰系統真實文件目錄），測試結束
+/// 時刪除。目錄以**同步** API 建立：`testWidgets` 的 FakeAsync zone 會
+/// 攔截 microtask，測試主體內 `await` 真實的 dart:io 非同步操作會卡死。
 Future<void> pumpApp(
   WidgetTester tester, {
   required AppDatabase db,
   Clock? clock,
   Map<String, Object> preferences = const <String, Object>{},
+  PreferencesStore? preferencesStore,
   GoRouter? router,
   List<Override> overrides = const <Override>[],
 }) async {
   SharedPreferences.setMockInitialValues(preferences);
   final SharedPreferences prefs = await SharedPreferences.getInstance();
   final Clock effectiveClock = clock ?? FixedClock(kPumpAppDefaultTime);
+  final PreferencesStore effectiveStore =
+      preferencesStore ?? SharedPreferencesStore(prefs);
+  final Directory mediaBaseDir = Directory.systemTemp.createTempSync(
+    'mhi_pump_app_media_',
+  );
+  addTearDown(() => deleteTempDirectory(mediaBaseDir));
 
   await tester.pumpWidget(
     ProviderScope(
@@ -48,7 +72,10 @@ Future<void> pumpApp(
         databaseProvider.overrideWithValue(db),
         clockProvider.overrideWithValue(effectiveClock),
         preferencesStoreProvider.overrideWith(
-          (Ref ref) async => SharedPreferencesStore(prefs),
+          (Ref ref) async => effectiveStore,
+        ),
+        mediaBaseDirectoryProvider.overrideWith(
+          (Ref ref) async => mediaBaseDir,
         ),
         ...overrides,
       ],
