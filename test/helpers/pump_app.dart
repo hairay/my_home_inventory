@@ -83,3 +83,21 @@ Future<void> pumpUntil(
   }
   await tester.pumpAndSettle(interval);
 }
+
+/// 測試結束前先卸載 widget tree（取消 drift stream 訂閱）並推進
+/// FakeAsync 時鐘（跑完 drift 取消訂閱用的 cache timer），使 addTearDown
+/// 的 `db.close()` 不會卡在 drift 的 `_pendingTimers`。
+///
+/// 背景：widget 測試中只要有元件 watch drift 的 live query（本專案
+/// Riverpod 3.5 的 StreamProvider／測試卸載順序），測試結束時 drift 會在
+/// FakeAsync zone 排入 `Timer.run` 的 cache 清理 timer；`AppDatabase.close()`
+/// 內部 `while (_pendingTimers.isNotEmpty) await ...` 需要該 timer 先被
+/// pump 推進，否則整個測試進程會卡死。
+///
+/// 用法：在測試體內（`createTestDatabase()` 之後）註冊
+/// `addTearDown(() => disposeTreeBeforeClose(tester));`。LIFO 保證它比
+/// `db.close()` 先執行。
+Future<void> disposeTreeBeforeClose(WidgetTester tester) async {
+  await tester.pumpWidget(const SizedBox.shrink());
+  await tester.pump(const Duration(milliseconds: 50));
+}

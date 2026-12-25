@@ -18,7 +18,7 @@ import 'package:my_home_inventory/features/settings/presentation/settings_page.d
 import 'package:my_home_inventory/features/spaces/presentation/container_page.dart';
 import 'package:my_home_inventory/features/spaces/presentation/spaces_page.dart';
 
-import '../helpers/pump_app.dart';
+import '../helpers/pump_app.dart' show disposeTreeBeforeClose, pumpApp;
 import '../helpers/test_database.dart';
 
 /// 記錄呼叫的假通知服務，驗證 pumpApp 的 overrides 擴充點。
@@ -67,6 +67,7 @@ int currentTabIndex(WidgetTester tester) {
 void main() {
   testWidgets('依序顯示 4 個分頁標籤，預設在首頁', (WidgetTester tester) async {
     final db = createTestDatabase();
+    addTearDown(() => disposeTreeBeforeClose(tester));
     await pumpApp(tester, db: db);
 
     expect(find.byKey(const Key('shell_tab_0')), findsOneWidget);
@@ -83,6 +84,7 @@ void main() {
 
   testWidgets('點擊各分頁切換到對應頁面', (WidgetTester tester) async {
     final db = createTestDatabase();
+    addTearDown(() => disposeTreeBeforeClose(tester));
     await pumpApp(tester, db: db);
 
     await tester.tap(find.byKey(const Key('shell_tab_1')));
@@ -110,6 +112,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final db = createTestDatabase();
+    addTearDown(() => disposeTreeBeforeClose(tester));
     await pumpApp(tester, db: db);
 
     final HomePageState before = tester.state<HomePageState>(
@@ -132,6 +135,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final db = createTestDatabase();
+    addTearDown(() => disposeTreeBeforeClose(tester));
     await pumpApp(tester, db: db);
 
     final HomePageState before = tester.state<HomePageState>(
@@ -155,6 +159,7 @@ void main() {
 
   testWidgets('中央 FAB 點擊 → 進入 /capture 佔位頁，可返回首頁', (WidgetTester tester) async {
     final db = createTestDatabase();
+    addTearDown(() => disposeTreeBeforeClose(tester));
     await pumpApp(tester, db: db);
 
     await tester.tap(find.byKey(const Key('shell_capture_fab')));
@@ -174,6 +179,7 @@ void main() {
     "context.push('/spaces/abc') → ContainerPage 收到 nodeId == 'abc'",
     (WidgetTester tester) async {
       final db = createTestDatabase();
+      addTearDown(() => disposeTreeBeforeClose(tester));
       await pumpApp(tester, db: db);
 
       final BuildContext context = tester.element(find.byType(HomePage));
@@ -192,6 +198,7 @@ void main() {
     "context.push('/items/xyz') → ItemDetailPage 收到 itemId == 'xyz'",
     (WidgetTester tester) async {
       final db = createTestDatabase();
+      addTearDown(() => disposeTreeBeforeClose(tester));
       await pumpApp(tester, db: db);
 
       final BuildContext context = tester.element(find.byType(HomePage));
@@ -208,6 +215,7 @@ void main() {
 
   testWidgets('未知路由回到 /home', (WidgetTester tester) async {
     final db = createTestDatabase();
+    addTearDown(() => disposeTreeBeforeClose(tester));
     await pumpApp(tester, db: db);
 
     final BuildContext context = tester.element(find.byType(HomePage));
@@ -222,6 +230,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final db = createTestDatabase();
+    addTearDown(() => disposeTreeBeforeClose(tester));
     final RecordingNotificationService fake = RecordingNotificationService();
     await pumpApp(
       tester,
@@ -250,6 +259,7 @@ void main() {
     final SemanticsHandle handle = tester.ensureSemantics();
 
     final db = createTestDatabase();
+    addTearDown(() => disposeTreeBeforeClose(tester));
     await pumpApp(tester, db: db);
 
     // 初始：首頁（tab 0）選取、空間（tab 1）未選取；皆為按鈕。
