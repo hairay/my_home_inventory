@@ -23,8 +23,14 @@ import '../helpers/test_database.dart';
 
 /// 記錄呼叫的假通知服務，驗證 pumpApp 的 overrides 擴充點。
 class RecordingNotificationService implements NotificationService {
+  int ensureInitializedCalls = 0;
   int cancelAllCalls = 0;
   final List<DigestSummary> shownDigests = <DigestSummary>[];
+
+  @override
+  Future<void> ensureInitialized() async {
+    ensureInitializedCalls++;
+  }
 
   @override
   Future<bool> requestPermission() async => true;
@@ -226,17 +232,13 @@ void main() {
     expect(find.byType(HomePage), findsOneWidget);
   });
 
-  testWidgets('pumpApp 可透過 overrides 覆寫 notificationServiceProvider', (
+  testWidgets('pumpApp 可注入 notificationService 假實作（提醒同步不觸碰平台）', (
     WidgetTester tester,
   ) async {
     final db = createTestDatabase();
     addTearDown(() => disposeTreeBeforeClose(tester));
     final RecordingNotificationService fake = RecordingNotificationService();
-    await pumpApp(
-      tester,
-      db: db,
-      overrides: [notificationServiceProvider.overrideWithValue(fake)],
-    );
+    await pumpApp(tester, db: db, notifications: fake);
 
     final BuildContext context = tester.element(find.byType(HomePage));
     final ProviderContainer container = ProviderScope.containerOf(context);

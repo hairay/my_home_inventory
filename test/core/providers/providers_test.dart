@@ -6,12 +6,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:my_home_inventory/core/database/app_database.dart';
 import 'package:my_home_inventory/core/database/tables/enums.dart';
-import 'package:my_home_inventory/core/interfaces/digest_summary.dart';
 import 'package:my_home_inventory/core/interfaces/notification_service.dart';
 import 'package:my_home_inventory/core/interfaces/preferences_store.dart';
 import 'package:my_home_inventory/core/providers/app_providers.dart';
 import 'package:my_home_inventory/core/providers/settings_providers.dart';
-import 'package:my_home_inventory/core/services/noop_notification_service.dart';
+import 'package:my_home_inventory/core/services/flutter_local_notification_service.dart';
 import 'package:my_home_inventory/core/services/shared_preferences_store.dart';
 import 'package:my_home_inventory/core/model/field_visibility.dart';
 import 'package:my_home_inventory/core/model/reminder_settings.dart';
@@ -157,40 +156,14 @@ void main() {
       expect(fetched!.name, equals('客廳'));
     });
 
-    test('notificationServiceProvider 預設提供 Noop 實作', () {
+    test('notificationServiceProvider 預設提供真實實作（P2-7）', () {
       final ProviderContainer container = ProviderContainer();
       addTearDown(container.dispose);
 
       final NotificationService service = container.read(
         notificationServiceProvider,
       );
-      expect(service, isA<NoopNotificationService>());
-    });
-
-    test('Noop 實作不拋例外且 requestPermission 回傳 true', () async {
-      final ProviderContainer container = ProviderContainer();
-      addTearDown(container.dispose);
-
-      final NotificationService service = container.read(
-        notificationServiceProvider,
-      );
-      await expectLater(service.requestPermission(), completion(isTrue));
-      await service.showDailyDigest(
-        const DigestSummary(
-          expiredCount: 1,
-          expiringCount: 2,
-          lowStockCount: 3,
-        ),
-      );
-      await service.scheduleDailyReminder(
-        const ReminderSettings(),
-        const DigestSummary(
-          expiredCount: 0,
-          expiringCount: 0,
-          lowStockCount: 0,
-        ),
-      );
-      await service.cancelAll();
+      expect(service, isA<FlutterLocalNotificationService>());
     });
   });
 

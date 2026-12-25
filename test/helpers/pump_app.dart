@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:my_home_inventory/app/app.dart';
 import 'package:my_home_inventory/core/database/app_database.dart';
+import 'package:my_home_inventory/core/interfaces/notification_service.dart';
 import 'package:my_home_inventory/core/interfaces/preferences_store.dart';
 import 'package:my_home_inventory/core/providers/app_providers.dart';
 import 'package:my_home_inventory/core/services/shared_preferences_store.dart';
@@ -17,6 +18,7 @@ import 'package:my_home_inventory/core/utils/clock.dart';
 import 'package:my_home_inventory/features/settings/application/maintenance_provider.dart'
     show mediaBaseDirectoryProvider;
 
+import 'fake_notification_service.dart';
 import 'fixed_clock.dart';
 import 'test_database.dart' show deleteTempDirectory;
 
@@ -35,12 +37,18 @@ final DateTime kPumpAppDefaultTime = DateTime.utc(2026, 1, 15, 8, 30);
 /// * [preferencesStore]：覆寫 `preferencesStoreProvider` 的偏好儲存實作
 ///   （預設為以 [preferences] 餵入的 [SharedPreferencesStore]；供驗證
 ///   偏好載入失敗等情境）。
-/// * [overrides]：額外的 Provider 覆寫（合併於基礎覆寫之後，後者優先），
-///   例如以假實作覆寫 `notificationServiceProvider`。
+/// * [notifications]：覆寫 `notificationServiceProvider`（預設一律以
+///   [FakeNotificationService] 假實作覆寫：App 啟動／回前景／設定變更
+///   都會觸發提醒同步，測試不得觸碰 flutter_local_notifications 的
+///   platform channel）。需驗證通知行為的測試傳入自建的假件取得其
+///   記錄；因 Riverpod 禁止同一 provider 重複覆寫，**不得**再經
+///   [overrides] 覆寫 `notificationServiceProvider`。
+/// * [overrides]：額外的 Provider 覆寫（合併於基礎覆寫之後，後者優先）。
 ///   （注意：不得與內建的 clockProvider／preferencesStoreProvider／
-///   mediaBaseDirectoryProvider 覆寫重複，Riverpod 禁止同一 provider 在
-///   同一 container 覆寫兩次——推進時間請改用 [clock]、替換偏好儲存請改用
-///   [preferencesStore]。）
+///   mediaBaseDirectoryProvider／notificationServiceProvider 覆寫重複，
+///   Riverpod 禁止同一 provider 在同一 container 覆寫兩次——推進時間請
+///   改用 [clock]、替換偏好儲存請改用 [preferencesStore]、替換通知服務
+///   請改用 [notifications]。）
 ///
 /// App 初始化時會自動執行一次啟動清理（`lastMaintenanceProvider`），
 /// 故 [mediaBaseDirectoryProvider] 一律覆寫為本測試專屬的暫存目錄
@@ -53,6 +61,7 @@ Future<void> pumpApp(
   Clock? clock,
   Map<String, Object> preferences = const <String, Object>{},
   PreferencesStore? preferencesStore,
+  NotificationService? notifications,
   GoRouter? router,
   List<Override> overrides = const <Override>[],
 }) async {
@@ -61,6 +70,10 @@ Future<void> pumpApp(
   final Clock effectiveClock = clock ?? FixedClock(kPumpAppDefaultTime);
   final PreferencesStore effectiveStore =
       preferencesStore ?? SharedPreferencesStore(prefs);
+  // 通知服務一律以假實作覆寫（預設新建；測試可經 [notifications] 注入
+  // 自建假件以取得呼叫記錄）。
+  final NotificationService effectiveNotifications =
+      notifications ?? FakeNotificationService();
   final Directory mediaBaseDir = Directory.systemTemp.createTempSync(
     'mhi_pump_app_media_',
   );
@@ -77,6 +90,7 @@ Future<void> pumpApp(
         mediaBaseDirectoryProvider.overrideWith(
           (Ref ref) async => mediaBaseDir,
         ),
+        notificationServiceProvider.overrideWithValue(effectiveNotifications),
         ...overrides,
       ],
       child: router == null

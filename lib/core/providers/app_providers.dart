@@ -11,7 +11,7 @@ import 'package:my_home_inventory/core/constants.dart';
 import 'package:my_home_inventory/core/database/app_database.dart';
 import 'package:my_home_inventory/core/interfaces/notification_service.dart';
 import 'package:my_home_inventory/core/interfaces/preferences_store.dart';
-import 'package:my_home_inventory/core/services/noop_notification_service.dart';
+import 'package:my_home_inventory/core/services/flutter_local_notification_service.dart';
 import 'package:my_home_inventory/core/services/shared_preferences_store.dart';
 import 'package:my_home_inventory/core/utils/clock.dart';
 
@@ -43,9 +43,12 @@ final preferencesStoreProvider = FutureProvider<PreferencesStore>((ref) async {
   return SharedPreferencesStore(prefs);
 });
 
-/// 通知能力；P2-0 為 Noop 佔位實作，P2-7 替換為真正實作。
+/// 通知能力；P2-7 起為 `flutter_local_notifications` 的真實實作
+/// （排程與權限集中於 `FlutterLocalNotificationService`，plugin 呼叫
+/// 不外洩）。Widget 測試經 `pumpApp` 預設以假實作覆寫本 provider，
+/// 不觸碰 platform channel。
 final notificationServiceProvider = Provider<NotificationService>((ref) {
-  return const NoopNotificationService();
+  return FlutterLocalNotificationService(clock: ref.watch(clockProvider));
 });
 
 // 各 Repository 的 provider 依功能放置於 `lib/features/<f>/data/`
