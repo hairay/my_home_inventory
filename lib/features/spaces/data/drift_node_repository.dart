@@ -292,6 +292,41 @@ class DriftNodeRepository implements NodeRepository {
   Future<String> getBreadcrumb(String nodeId) => nodeBreadcrumb(_db, nodeId);
 
   @override
+  Future<List<Node>> getAncestors(String nodeId) async {
+    final Node? node = await _getNodeRow(nodeId);
+    if (node == null || node.deletedAt != null) {
+      return const <Node>[];
+    }
+    // material_path = '/<id1>/<id2>/…/<nodeId>/'；分段取回各層 id（根在前）。
+    final List<String> ids = node.materialPath
+        .split('/')
+        .where((String segment) => segment.isNotEmpty)
+        .toList();
+    if (ids.isEmpty || ids.last != nodeId) {
+      return const <Node>[];
+    }
+    final List<Node> chain = <Node>[];
+    for (final String id in ids) {
+      final Node? ancestor = await _getNodeRow(id);
+      if (ancestor == null || ancestor.deletedAt != null) {
+        return const <Node>[];
+      }
+      chain.add(ancestor);
+    }
+    // 鏈必須完整連續：第一層是根（parent 為 null），之後每層的 parent
+    // 就是上一層；斷裂時與 getBreadcrumb 一樣回傳空清單。
+    if (chain.first.parentId != null) {
+      return const <Node>[];
+    }
+    for (int i = 1; i < chain.length; i++) {
+      if (chain[i].parentId != chain[i - 1].id) {
+        return const <Node>[];
+      }
+    }
+    return chain;
+  }
+
+  @override
   Future<int> moveItemsAway({
     required String fromNodeId,
     required String toNodeId,

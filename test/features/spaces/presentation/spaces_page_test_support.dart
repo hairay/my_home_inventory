@@ -127,6 +127,9 @@ final class RenameFailingNodeRepository implements NodeRepository {
   Future<String> getBreadcrumb(String nodeId) => _inner.getBreadcrumb(nodeId);
 
   @override
+  Future<List<Node>> getAncestors(String nodeId) => _inner.getAncestors(nodeId);
+
+  @override
   Future<int> moveItemsAway({
     required String fromNodeId,
     required String toNodeId,
@@ -208,6 +211,9 @@ final class MoveAwayFailingNodeRepository implements NodeRepository {
   Future<String> getBreadcrumb(String nodeId) => _inner.getBreadcrumb(nodeId);
 
   @override
+  Future<List<Node>> getAncestors(String nodeId) => _inner.getAncestors(nodeId);
+
+  @override
   Future<int> moveItemsAway({
     required String fromNodeId,
     required String toNodeId,
@@ -268,6 +274,9 @@ final class BrokenSpacesRepository implements NodeRepository {
 
   @override
   Never getBreadcrumb(String nodeId) => _unsupported();
+
+  @override
+  Never getAncestors(String nodeId) => _unsupported();
 
   @override
   Never moveItemsAway({required String fromNodeId, required String toNodeId}) =>

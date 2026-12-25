@@ -18,3 +18,7 @@ const int kMinTrigramQueryLength = 3;
 
 /// SQLite 資料庫檔名，位於 `getApplicationDocumentsDirectory()` 之下。
 const String kDatabaseFileName = 'my_home_inventory.db';
+
+/// 到期提醒的預設提前天數（PRD：提醒天數 1–30、預設 3）。物品未指定
+/// `remind_days_before` 時，效期狀態判斷與「新增物品」表單皆以此為準。
+const int kDefaultRemindDaysBefore = 3;

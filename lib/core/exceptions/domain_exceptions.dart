@@ -32,3 +32,14 @@ class InvalidQuantityException implements Exception {
   @override
   String toString() => 'InvalidQuantityException: $message';
 }
+
+/// 物品沒有任何可用批次（無批次或全部 0 庫存）時拋出：UI 依此分流為
+/// 「尚無批次」＋「新增批次」動作（**不自動建立批次**，PRD §3.3）。
+/// 批次存在但數量不足仍屬 [InvalidQuantityException]。
+class NoLotAvailableException implements Exception {
+  final String message;
+  const NoLotAvailableException(this.message);
+
+  @override
+  String toString() => 'NoLotAvailableException: $message';
+}

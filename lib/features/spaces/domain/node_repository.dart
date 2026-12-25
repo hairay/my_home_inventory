@@ -82,6 +82,15 @@ abstract class NodeRepository {
   /// soft-deleted or its ancestor chain is broken.
   Future<String> getBreadcrumb(String nodeId);
 
+  /// Returns the root-to-node ancestor chain of [nodeId] **including the
+  /// node itself**, read from the segments of its `material_path`
+  /// (`/<root>/…/<nodeId>/`), root first. Every node in the chain must be
+  /// active, connected (each level's parent is the previous one) and the
+  /// chain must start at a root (null parent); a missing, soft-deleted or
+  /// chain-broken [nodeId] yields an empty list — the same rules as
+  /// [getBreadcrumb]. This method never throws for missing nodes.
+  Future<List<Node>> getAncestors(String nodeId);
+
   /// Moves every active item inside the subtree of [fromNodeId] into
   /// [toNodeId] (flattened into the target node), in one transaction.
   ///

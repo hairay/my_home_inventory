@@ -3,8 +3,11 @@
 /// 資料庫的純日期欄位（`item_lots.purchase_date`、`item_lots.expiry_date`，
 /// 以及 items 的保固／借出日期）一律以 `TEXT` 儲存 `'YYYY-MM-DD'`；
 /// 寫入前必須經 [formatIsoDate]，讀回解析必須經 [parseIsoDate]，
-/// 嚴禁以字串內拼湊日期。
+/// 嚴禁以字串內拼湊日期。讀取端對歷史壞值的寬容解析見
+/// [tryParseIsoDateLenient]。
 library;
+
+import 'package:flutter/foundation.dart';
 
 /// 將 [date]（取其年月日欄位，建議傳入 UTC）格式化為 `'YYYY-MM-DD'`，
 /// 月與日補零至兩位。
@@ -38,4 +41,30 @@ DateTime parseIsoDate(String value) {
     throw FormatException('非合法曆法日期：', value);
   }
   return parsed;
+}
+
+/// 讀取／呈現端的安全解析：[raw] 為 null → null；格式壞的值（歷史資料、
+/// 外部匯入）經 [FlutterError.reportError] 上報（library: `iso_date`，
+/// 非靜默）並回傳 null（視為無日期），不讓單筆壞資料擊垮整個查詢或頁面。
+///
+/// 寫入仍必須經 [formatIsoDate]、嚴格讀回經 [parseIsoDate]；本函式僅供
+/// 「壞值可容忍」的讀取場景（如批次到期日聚合、批次列顯示）。
+DateTime? tryParseIsoDateLenient(String? raw) {
+  final String? value = raw;
+  if (value == null) {
+    return null;
+  }
+  try {
+    return parseIsoDate(value);
+  } on FormatException catch (error, stackTrace) {
+    FlutterError.reportError(
+      FlutterErrorDetails(
+        exception: error,
+        stack: stackTrace,
+        library: 'iso_date',
+        context: ErrorDescription('解析 ISO 純日期失敗，視為無日期'),
+      ),
+    );
+    return null;
+  }
 }

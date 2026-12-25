@@ -9,7 +9,11 @@ import 'package:my_home_inventory/core/interfaces/capability_interfaces.dart';
 import 'package:my_home_inventory/core/utils/clock.dart';
 import 'package:my_home_inventory/core/utils/iso_date.dart';
 
+import '../domain/fefo_selector.dart';
 import '../domain/item_repository.dart';
+import '../domain/item_summary.dart';
+import '../domain/lot_draft.dart';
+import '../domain/quantity_change.dart';
 
 /// Drift-backed [ItemRepository].
 ///
@@ -33,10 +37,14 @@ class DriftItemRepository implements ItemRepository {
     String? unit,
     double? minQuantity,
     int? remindDaysBefore,
+    LotDraft? firstLot,
   }) async {
     final trimmedName = _requireTrimmedName(name);
     _validateMinQuantity(minQuantity);
     _validateRemindDaysBefore(remindDaysBefore);
+    // firstLot 於進交易前驗證（契約同 addLot）：任何拒絕都不會建立物品
+    // 或批次（M5 全有或全無，避免兩步建立留下孤兒物品）。
+    _validateFirstLot(firstLot);
     return _db.transaction(() async {
       final node = await _getNodeRow(nodeId);
       if (node == null || node.deletedAt != null) {
@@ -64,10 +72,35 @@ class DriftItemRepository implements ItemRepository {
         actionType: InventoryActionType.create.storageValue,
         createdAt: now,
       );
+      if (firstLot != null) {
+        await _insertLotInTransaction(
+          itemId,
+          quantity: firstLot.quantity,
+          price: firstLot.price,
+          purchaseDate: firstLot.purchaseDate,
+          expiryDate: firstLot.expiryDate,
+          createdAt: now,
+        );
+      }
       // New item is searchable immediately (no rebuild needed).
       await syncItemFts(_db, itemId);
       return _requireItemRow(itemId);
     });
+  }
+
+  /// firstLot 的進交易前驗證：數量須為正的有限數、單價不得為負。
+  void _validateFirstLot(LotDraft? draft) {
+    final LotDraft? value = draft;
+    if (value == null) {
+      return;
+    }
+    if (value.quantity <= 0 || !value.quantity.isFinite) {
+      throw InvalidQuantityException('新增批次數量必須為正數（收到：${value.quantity}）');
+    }
+    final double? price = value.price;
+    if (price != null && (price < 0 || !price.isFinite)) {
+      throw ArgumentError.value(price, 'price', '單價不得為負數且必須為有限值');
+    }
   }
 
   @override
@@ -182,47 +215,71 @@ class DriftItemRepository implements ItemRepository {
     bool expiryNeedsConfirm = false,
     OcrConfidence? ocrConfidence,
   }) async {
-    if (quantity <= 0) {
+    if (quantity <= 0 || !quantity.isFinite) {
       throw InvalidQuantityException('新增批次數量必須為正數（收到：$quantity）');
     }
-    if (price != null && price < 0) {
-      throw ArgumentError.value(price, 'price', '單價不得為負數');
+    if (price != null && (price < 0 || !price.isFinite)) {
+      throw ArgumentError.value(price, 'price', '單價不得為負數且必須為有限值');
     }
     return _db.transaction(() async {
       final item = await _getItemRow(itemId);
       if (item == null || item.deletedAt != null) {
         throw EntityNotFoundException('Item', itemId);
       }
-      final lotId = _uuid.v4();
-      final now = _clock.now().millisecondsSinceEpoch;
-      await _db
-          .into(_db.itemLots)
-          .insert(
-            ItemLotsCompanion.insert(
-              id: lotId,
-              itemId: itemId,
-              quantity: Value(quantity),
-              price: Value(price),
-              purchaseDate: Value(
-                purchaseDate == null ? null : formatIsoDate(purchaseDate),
-              ),
-              expiryDate: Value(
-                expiryDate == null ? null : formatIsoDate(expiryDate),
-              ),
-              expiryNeedsConfirm: Value(expiryNeedsConfirm),
-              ocrConfidence: Value(ocrConfidence?.storageValue),
-              updatedAt: now,
-            ),
-          );
-      await _writeLog(
-        itemId: itemId,
-        actionType: InventoryActionType.restock.storageValue,
-        createdAt: now,
-        lotId: lotId,
-        quantityDelta: quantity,
+      return _insertLotInTransaction(
+        itemId,
+        quantity: quantity,
+        price: price,
+        purchaseDate: purchaseDate,
+        expiryDate: expiryDate,
+        expiryNeedsConfirm: expiryNeedsConfirm,
+        ocrConfidence: ocrConfidence,
+        createdAt: _clock.now().millisecondsSinceEpoch,
       );
-      return _requireLotRow(lotId);
     });
+  }
+
+  /// 於呼叫端交易內新增批次並寫入 `RESTOCK` log（delta +quantity）。
+  ///
+  /// 供 [addLot] 與 `createItem`（firstLot，M5 同交易建立）重用。
+  Future<ItemLot> _insertLotInTransaction(
+    String itemId, {
+    required double quantity,
+    double? price,
+    DateTime? purchaseDate,
+    DateTime? expiryDate,
+    bool expiryNeedsConfirm = false,
+    OcrConfidence? ocrConfidence,
+    required int createdAt,
+  }) async {
+    final lotId = _uuid.v4();
+    await _db
+        .into(_db.itemLots)
+        .insert(
+          ItemLotsCompanion.insert(
+            id: lotId,
+            itemId: itemId,
+            quantity: Value(quantity),
+            price: Value(price),
+            purchaseDate: Value(
+              purchaseDate == null ? null : formatIsoDate(purchaseDate),
+            ),
+            expiryDate: Value(
+              expiryDate == null ? null : formatIsoDate(expiryDate),
+            ),
+            expiryNeedsConfirm: Value(expiryNeedsConfirm),
+            ocrConfidence: Value(ocrConfidence?.storageValue),
+            updatedAt: createdAt,
+          ),
+        );
+    await _writeLog(
+      itemId: itemId,
+      actionType: InventoryActionType.restock.storageValue,
+      createdAt: createdAt,
+      lotId: lotId,
+      quantityDelta: quantity,
+    );
+    return _requireLotRow(lotId);
   }
 
   @override
@@ -236,18 +293,37 @@ class DriftItemRepository implements ItemRepository {
   }
 
   @override
-  Future<void> markLotConsumed(String lotId) {
+  Future<QuantityChange?> markLotConsumed(String lotId) {
     // 讀取現值、「數量為 0 則無操作」的判斷與扣減在**同一交易**內完成，
-    // 消除交易外先讀後扣的 TOCTOU 窗口。
+    // 消除交易外先讀後扣的 TOCTOU 窗口（m3）。
     return _db.transaction(() async {
       final lot = await _getLotRow(lotId);
       if (lot == null || lot.deletedAt != null) {
         throw EntityNotFoundException('Lot', lotId);
       }
       if (lot.quantity == 0) {
-        return;
+        // no-op：不寫資料庫也不寫 log，回 null 告知呼叫端沒有實際異動。
+        return null;
       }
-      await _consumeInTransaction(lotId, lot.quantity);
+      final double previous = lot.quantity;
+      final now = _clock.now().millisecondsSinceEpoch;
+      await (_db.update(
+        _db.itemLots,
+      )..where((tbl) => tbl.id.equals(lotId))).write(
+        ItemLotsCompanion(quantity: const Value(0), updatedAt: Value(now)),
+      );
+      await _writeLog(
+        itemId: lot.itemId,
+        actionType: InventoryActionType.consume.storageValue,
+        createdAt: now,
+        lotId: lotId,
+        quantityDelta: -previous,
+      );
+      return QuantityChange(
+        lotId: lotId,
+        previousQuantity: previous,
+        newQuantity: 0,
+      );
     });
   }
 
@@ -278,15 +354,20 @@ class DriftItemRepository implements ItemRepository {
   }
 
   @override
-  Future<void> adjustLotQuantity(String lotId, double newQuantity) async {
+  Future<QuantityChange> adjustLotQuantity(
+    String lotId,
+    double newQuantity, {
+    String? note,
+  }) async {
     if (newQuantity < 0) {
       throw InvalidQuantityException('數量不得為負數（收到：$newQuantity）');
     }
-    await _db.transaction(() async {
+    return _db.transaction(() async {
       final lot = await _getLotRow(lotId);
       if (lot == null || lot.deletedAt != null) {
         throw EntityNotFoundException('Lot', lotId);
       }
+      final double previous = lot.quantity;
       final now = _clock.now().millisecondsSinceEpoch;
       await (_db.update(
         _db.itemLots,
@@ -298,9 +379,24 @@ class DriftItemRepository implements ItemRepository {
         actionType: InventoryActionType.adjust.storageValue,
         createdAt: now,
         lotId: lotId,
-        quantityDelta: newQuantity - lot.quantity,
+        quantityDelta: newQuantity - previous,
+        note: note,
+      );
+      return QuantityChange(
+        lotId: lotId,
+        previousQuantity: previous,
+        newQuantity: newQuantity,
       );
     });
+  }
+
+  @override
+  Future<ItemLot?> getLot(String lotId) async {
+    final lot = await _getLotRow(lotId);
+    if (lot == null || lot.deletedAt != null) {
+      return null;
+    }
+    return lot;
   }
 
   @override
@@ -363,6 +459,110 @@ class DriftItemRepository implements ItemRepository {
         )
         .getSingle();
     return row.read<double>('total');
+  }
+
+  @override
+  Stream<List<ItemSummary>> watchItemSummariesInNode(String nodeId) {
+    // SQL 端聚合：LEFT JOIN 作用中且 quantity > 0 的批次，總量取 SUM
+    // （無批次為 0）、最早到期取 MIN（無此類批次為 NULL，即 0 庫存批次
+    // 不參與計算）。typed join 查詢的欄位全部由 Drift 綁定，無字串拼
+    // SQL。
+    //
+    // 到期日為 `formatIsoDate` 寫入的 `'YYYY-MM-DD'`；讀取以
+    // [tryParseIsoDateLenient] 寬容解析（M4）：壞值上報並視為無到期日，
+    // 不讓單筆歷史壞資料使整個彙整 stream 進入錯誤狀態。
+    final Expression<double> totalQuantity = _db.itemLots.quantity.sum();
+    final Expression<String> earliestExpiry = _db.itemLots.expiryDate.min();
+    final query =
+        _db.select(_db.items).join([
+            leftOuterJoin(
+              _db.itemLots,
+              _db.itemLots.itemId.equalsExp(_db.items.id) &
+                  _db.itemLots.deletedAt.isNull() &
+                  _db.itemLots.quantity.isBiggerThanValue(0),
+            ),
+          ])
+          ..where(_db.items.nodeId.equals(nodeId))
+          ..where(_db.items.deletedAt.isNull())
+          ..addColumns(<Expression<Object>>[totalQuantity, earliestExpiry])
+          ..groupBy(<Expression<Object>>[_db.items.id])
+          ..orderBy(<OrderingTerm>[
+            OrderingTerm.asc(_db.items.name),
+            OrderingTerm.asc(_db.items.id),
+          ]);
+    return query.watch().map(
+      (List<TypedResult> rows) => rows
+          .map(
+            (TypedResult row) => ItemSummary(
+              item: row.readTable(_db.items),
+              totalQuantity: row.read(totalQuantity) ?? 0,
+              earliestExpiry: tryParseIsoDateLenient(row.read(earliestExpiry)),
+            ),
+          )
+          .toList(),
+    );
+  }
+
+  @override
+  Future<QuantityChange> consumeOneFefo(String itemId) {
+    return _db.transaction(() async {
+      final List<ItemLot> lots = await _activeLotsQuery(itemId).get();
+      final ItemLot? lot = pickForConsume(lots);
+      if (lot == null) {
+        // 不自動建立批次：無可扣減批次時明確失敗（m2 專屬例外，UI 引導
+        // 「新增批次」），資料庫不變。
+        throw const NoLotAvailableException('沒有可扣減的批次');
+      }
+      final QuantityChange change = QuantityChange(
+        lotId: lot.id,
+        previousQuantity: lot.quantity,
+        newQuantity: lot.quantity - 1,
+      );
+      await _consumeInTransaction(lot.id, 1);
+      return change;
+    });
+  }
+
+  @override
+  Future<QuantityChange> restockOne(String itemId) {
+    return _db.transaction(() async {
+      final List<ItemLot> lots = await _activeLotsQuery(itemId).get();
+      final ItemLot? lot = pickForRestock(lots);
+      if (lot == null) {
+        throw const NoLotAvailableException('尚無批次，請先新增批次');
+      }
+      final QuantityChange change = QuantityChange(
+        lotId: lot.id,
+        previousQuantity: lot.quantity,
+        newQuantity: lot.quantity + 1,
+      );
+      final now = _clock.now().millisecondsSinceEpoch;
+      await (_db.update(
+        _db.itemLots,
+      )..where((tbl) => tbl.id.equals(lot.id))).write(
+        ItemLotsCompanion(
+          quantity: Value(change.newQuantity),
+          updatedAt: Value(now),
+        ),
+      );
+      await _writeLog(
+        itemId: itemId,
+        actionType: InventoryActionType.restock.storageValue,
+        createdAt: now,
+        lotId: lot.id,
+        quantityDelta: 1,
+      );
+      return change;
+    });
+  }
+
+  @override
+  Future<void> undoQuantityChange(QuantityChange change) {
+    return adjustLotQuantity(
+      change.lotId,
+      change.previousQuantity,
+      note: 'undo',
+    );
   }
 
   // -- validation helpers ---------------------------------------------------
@@ -436,6 +636,7 @@ class DriftItemRepository implements ItemRepository {
     double? quantityDelta,
     String? fromNodeId,
     String? toNodeId,
+    String? note,
   }) {
     return _db
         .into(_db.inventoryLogs)
@@ -449,6 +650,7 @@ class DriftItemRepository implements ItemRepository {
             quantityDelta: Value(quantityDelta),
             fromNodeId: Value(fromNodeId),
             toNodeId: Value(toNodeId),
+            note: Value(note),
           ),
         );
   }

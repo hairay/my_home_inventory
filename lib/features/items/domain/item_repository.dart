@@ -1,5 +1,8 @@
 import 'package:my_home_inventory/core/database/app_database.dart';
 import 'package:my_home_inventory/core/interfaces/capability_interfaces.dart';
+import 'package:my_home_inventory/features/items/domain/lot_draft.dart';
+import 'package:my_home_inventory/features/items/domain/item_summary.dart';
+import 'package:my_home_inventory/features/items/domain/quantity_change.dart';
 
 /// Repository contract for items and their lots (品項與批次).
 ///
@@ -17,6 +20,11 @@ abstract class ItemRepository {
   /// within 1–30 and `minQuantity` must not be negative (ArgumentError).
   /// The item is immediately searchable: its FTS row is created in the same
   /// transaction, together with a `CREATE` audit log.
+  ///
+  /// When [firstLot] is provided, the first lot is created in the **same
+  /// transaction** with its `RESTOCK` log — 全有或全無：any failure leaves
+  /// neither the item nor the lot behind (no orphan items from the two-step
+  /// creation flow).
   Future<Item> createItem({
     required String nodeId,
     required String name,
@@ -25,6 +33,7 @@ abstract class ItemRepository {
     String? unit,
     double? minQuantity,
     int? remindDaysBefore,
+    LotDraft? firstLot,
   });
 
   /// Updates the provided optional fields of [itemId] and bumps `updated_at`.
@@ -88,13 +97,28 @@ abstract class ItemRepository {
   /// `CONSUME` log with `quantity_delta = -quantity`.
   Future<void> consumeLot(String lotId, {double quantity});
 
-  /// Consumes the lot's entire current quantity. A lot already at zero is a
-  /// no-op (no write, no log).
-  Future<void> markLotConsumed(String lotId);
+  /// Consumes the lot's entire current quantity and returns the change
+  /// (previousQuantity read **inside** the transaction) for Undo. A lot
+  /// already at zero is a no-op: returns null without writing (no log).
+  Future<QuantityChange?> markLotConsumed(String lotId);
 
   /// Sets the lot's quantity to [newQuantity] (must not be negative) and
-  /// writes an `ADJUST` log with `quantity_delta = new - old`.
-  Future<void> adjustLotQuantity(String lotId, double newQuantity);
+  /// writes an `ADJUST` log with `quantity_delta = new - old`. [note] is
+  /// stored in the log's `note` column (e.g. `'undo'` for restores);
+  /// omitting it keeps the log's note null, which is fully backwards
+  /// compatible with Phase 1 callers. The previous quantity is read
+  /// **inside** the transaction and returned as a [QuantityChange] for
+  /// Undo.
+  Future<QuantityChange> adjustLotQuantity(
+    String lotId,
+    double newQuantity, {
+    String? note,
+  });
+
+  /// Returns the active lot with [lotId], or null when it is missing or
+  /// soft-deleted. Used by the application layer to build a
+  /// [QuantityChange] around `markLotConsumed` / `adjustLotQuantity`.
+  Future<ItemLot?> getLot(String lotId);
 
   /// Active lots of [itemId] ordered by expiry date ascending; lots without
   /// an expiry date sort last (FEFO reading order).
@@ -113,4 +137,32 @@ abstract class ItemRepository {
 
   /// Sum of the quantities of [itemId]'s active lots; 0 when it has none.
   Future<double> totalQuantity(String itemId);
+
+  /// Live query of the active items inside [nodeId] with aggregated lot
+  /// info ([ItemSummary]): total quantity across active lots and the
+  /// earliest expiry among **positive-quantity** lots. Aggregation happens
+  /// in SQL (LEFT JOIN on active `item_lots`), results are ordered by
+  /// `name, id`, and a new list is emitted whenever items or lots change.
+  Stream<List<ItemSummary>> watchItemSummariesInNode(String nodeId);
+
+  /// 快速 −（FEFO）：在單一交易內讀取 [itemId] 的作用中批次、以 FEFO
+  /// 規則選出「最早到期且有庫存」的批次並扣 1 件，寫入 `CONSUME` log
+  /// （delta −1、附 lot_id）。回傳實際異動供 Undo。
+  ///
+  /// 沒有任何可扣減的批次（無批次或全部 0 庫存）時拋出
+  /// [NoLotAvailableException]（訊息「沒有可扣減的批次」），資料庫不變。
+  Future<QuantityChange> consumeOneFefo(String itemId);
+
+  /// 快速 ＋：在單一交易內選出「無到期日優先，否則最晚到期」的作用中
+  /// 批次並加 1 件，寫入 `RESTOCK` log（delta +1、附 lot_id）。回傳實際
+  /// 異動供 Undo。
+  ///
+  /// 物品沒有任何作用中批次時拋出 [NoLotAvailableException]
+  /// （訊息「尚無批次，請先新增批次」），資料庫不變。
+  Future<QuantityChange> restockOne(String itemId);
+
+  /// 還原一次數量異動：把 [change.lotId] 的數量設回
+  /// [change.previousQuantity]，並寫入一筆 note 為 `undo` 的 `ADJUST`
+  /// log（保留完整稽核軌跡）。
+  Future<void> undoQuantityChange(QuantityChange change);
 }

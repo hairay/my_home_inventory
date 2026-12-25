@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:my_home_inventory/core/utils/iso_date.dart';
@@ -70,6 +71,55 @@ void main() {
       expect(() => parseIsoDate('0000-01-01'), throwsA(isA<FormatException>()));
       expect(parseIsoDate('0001-01-01'), DateTime.utc(1, 1, 1));
       expect(formatIsoDate(DateTime.utc(1, 1, 1)), '0001-01-01');
+    });
+  });
+
+  group('tryParseIsoDateLenient', () {
+    test('null → null（不上報）', () {
+      final List<FlutterErrorDetails> reported = <FlutterErrorDetails>[];
+      final FlutterExceptionHandler? original = FlutterError.onError;
+      FlutterError.onError = (FlutterErrorDetails details) {
+        reported.add(details);
+      };
+      addTearDown(() => FlutterError.onError = original);
+
+      expect(tryParseIsoDateLenient(null), isNull);
+      expect(reported, isEmpty);
+    });
+
+    test('合法值回傳與 parseIsoDate 相同的結果（不上報）', () {
+      final List<FlutterErrorDetails> reported = <FlutterErrorDetails>[];
+      final FlutterExceptionHandler? original = FlutterError.onError;
+      FlutterError.onError = (FlutterErrorDetails details) {
+        reported.add(details);
+      };
+      addTearDown(() => FlutterError.onError = original);
+
+      expect(tryParseIsoDateLenient('2026-01-05'), DateTime.utc(2026, 1, 5));
+      expect(tryParseIsoDateLenient('2024-02-29'), DateTime.utc(2024, 2, 29));
+      expect(reported, isEmpty);
+    });
+
+    test('壞值回 null 並經 FlutterError.reportError 上報（library: iso_date）', () {
+      final List<FlutterErrorDetails> reported = <FlutterErrorDetails>[];
+      final FlutterExceptionHandler? original = FlutterError.onError;
+      FlutterError.onError = (FlutterErrorDetails details) {
+        reported.add(details);
+      };
+      addTearDown(() => FlutterError.onError = original);
+
+      for (final String bad in <String>[
+        'not-a-date',
+        '2024-2-3',
+        '2024-13-01',
+        '',
+      ]) {
+        expect(tryParseIsoDateLenient(bad), isNull, reason: '輸入「$bad」');
+      }
+      expect(reported, hasLength(4));
+      for (final FlutterErrorDetails details in reported) {
+        expect(details.library, 'iso_date');
+      }
     });
   });
 }
