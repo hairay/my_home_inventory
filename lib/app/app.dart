@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:my_home_inventory/app/router.dart';
 import 'package:my_home_inventory/features/home/application/home_providers.dart';
+import 'package:my_home_inventory/features/search/application/search_providers.dart'
+    show searchResultsProvider;
 
 /// App 根元件：MaterialApp.router + zh-TW 本地化 + Material 3（teal seed）。
 ///
@@ -34,9 +36,12 @@ final class _MyHomeInventoryAppState extends ConsumerState<MyHomeInventoryApp> {
   }
 
   /// 回前景：「今天」可能已改變（跨午夜），重新計算日期相關 provider。
+  /// 搜尋結果的「今天」同源，一併失效重算（到期狀態篩選與徽章隨新日期
+  /// 判定）。
   void _onResumed() {
     ref.invalidate(todayProvider);
     ref.invalidate(lowStockItemsProvider);
+    ref.invalidate(searchResultsProvider);
   }
 
   @override
