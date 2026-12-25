@@ -9,6 +9,7 @@ import 'package:my_home_inventory/core/interfaces/capability_interfaces.dart';
 import 'package:my_home_inventory/core/utils/clock.dart';
 import 'package:my_home_inventory/core/utils/iso_date.dart';
 
+import '../domain/due_card.dart';
 import '../domain/fefo_selector.dart';
 import '../domain/item_patch.dart';
 import '../domain/item_repository.dart';
@@ -29,6 +30,11 @@ class DriftItemRepository implements ItemRepository {
   final AppDatabase _db;
   final Clock _clock;
   static const Uuid _uuid = Uuid();
+
+  /// 待辦候選的到期日上界天數：`remind_days_before` 經 API 硬性限
+  /// 1–30（schema CHECK `BETWEEN 1 AND 30`），今天 + 30 天外的到期日
+  /// 不可能被判為過期／快到期。
+  static const int _dueHorizonDays = 30;
 
   @override
   Future<Item> createItem({
@@ -674,6 +680,165 @@ class DriftItemRepository implements ItemRepository {
       change.previousQuantity,
       note: 'undo',
     );
+  }
+
+  @override
+  Stream<List<DueLotCandidate>> watchDueLotCandidates({
+    required String todayIso,
+  }) {
+    // 待辦候選：作用中物品之作用中批次、quantity > 0、有到期日、未被
+    // 延後（snooze_until IS NULL OR snooze_until <= :todayIso，延後日
+    // 當天即重新納入）。location_path 以 LEFT JOIN items_fts 取得；
+    // typed join 的 watch 會追蹤三張資料表，資料變動後自動發出新值。
+    // 全部條件值經 [Variable] 綁定，無字串拼 SQL。
+    //
+    // 到期日上界（_dueHorizonDays）：remind_days_before 經 API 硬性限
+    // 1–30，分類器能採用的批次到期日必然 ≤ 今天 + 30 天，加上界與
+    // classifyDueLots 語意等價並命中 idx_lots_expiry。
+    final DateTime today = parseIsoDate(todayIso);
+    final String horizonIso = formatIsoDate(
+      DateTime.utc(today.year, today.month, today.day + _dueHorizonDays),
+    );
+    final query =
+        _db.select(_db.itemLots).join([
+            innerJoin(_db.items, _db.items.id.equalsExp(_db.itemLots.itemId)),
+            leftOuterJoin(
+              _db.itemsFts,
+              _db.itemsFts.itemId.equalsExp(_db.itemLots.itemId),
+            ),
+          ])
+          ..where(_db.items.deletedAt.isNull())
+          ..where(_db.itemLots.deletedAt.isNull())
+          ..where(_db.itemLots.quantity.isBiggerThanValue(0))
+          ..where(_db.itemLots.expiryDate.isNotNull())
+          ..where(_db.itemLots.expiryDate.isSmallerOrEqualValue(horizonIso))
+          ..where(
+            _db.itemLots.snoozeUntil.isNull() |
+                _db.itemLots.snoozeUntil.isSmallerOrEqualValue(todayIso),
+          )
+          ..addColumns(<Expression<Object>>[_db.itemsFts.locationPath]);
+    return query.watch().map((List<TypedResult> rows) {
+      final List<DueLotCandidate> candidates = <DueLotCandidate>[];
+      for (final TypedResult row in rows) {
+        final ItemLot lot = row.readTable(_db.itemLots);
+        // 到期日寬容解析（M4）：壞值上報並排除該候選，不讓單筆歷史
+        // 壞資料使整個 stream 進入錯誤狀態。
+        final DateTime? expiry = tryParseIsoDateLenient(lot.expiryDate);
+        if (expiry == null) {
+          continue;
+        }
+        candidates.add(
+          DueLotCandidate(
+            lot: lot,
+            item: row.readTable(_db.items),
+            expiryDate: expiry,
+            locationPath: row.read(_db.itemsFts.locationPath),
+          ),
+        );
+      }
+      return candidates;
+    });
+  }
+
+  @override
+  Stream<List<LowStockItem>> watchLowStockItems() {
+    // 低庫存：作用中物品、min_quantity 非 null，且作用中批次總量 ≤ 門檻
+    // （LEFT JOIN 作用中批次後以 SUM 聚合；無批次為 0，必然 ≤ 非負門檻）。
+    // 總量比較在 Dart 端進行（與 watchItemSummariesInNode 同一套聚合
+    // 查詢模式），排序與既有清單一致（name、id）。
+    final Expression<double> totalQuantity = _db.itemLots.quantity.sum();
+    final query =
+        _db.select(_db.items).join([
+            leftOuterJoin(
+              _db.itemLots,
+              _db.itemLots.itemId.equalsExp(_db.items.id) &
+                  _db.itemLots.deletedAt.isNull(),
+            ),
+            leftOuterJoin(
+              _db.itemsFts,
+              _db.itemsFts.itemId.equalsExp(_db.items.id),
+            ),
+          ])
+          ..where(_db.items.deletedAt.isNull())
+          ..where(_db.items.minQuantity.isNotNull())
+          ..addColumns(<Expression<Object>>[
+            totalQuantity,
+            _db.itemsFts.locationPath,
+          ])
+          ..groupBy(<Expression<Object>>[_db.items.id])
+          ..orderBy(<OrderingTerm>[
+            OrderingTerm.asc(_db.items.name),
+            OrderingTerm.asc(_db.items.id),
+          ]);
+    return query.watch().map((List<TypedResult> rows) {
+      final List<LowStockItem> result = <LowStockItem>[];
+      for (final TypedResult row in rows) {
+        final Item item = row.readTable(_db.items);
+        final double minQuantity = item.minQuantity!;
+        final double total = row.read(totalQuantity) ?? 0;
+        if (total <= minQuantity) {
+          result.add(
+            LowStockItem(
+              item: item,
+              totalQuantity: total,
+              minQuantity: minQuantity,
+              locationPath: row.read(_db.itemsFts.locationPath),
+            ),
+          );
+        }
+      }
+      return result;
+    });
+  }
+
+  @override
+  Future<void> snoozeLotUntil(String lotId, DateTime date) async {
+    final String iso = formatIsoDate(date);
+    await _db.transaction(() async {
+      final lot = await _getLotRow(lotId);
+      if (lot == null || lot.deletedAt != null) {
+        throw EntityNotFoundException('Lot', lotId);
+      }
+      final now = _clock.now().millisecondsSinceEpoch;
+      await (_db.update(
+        _db.itemLots,
+      )..where((tbl) => tbl.id.equals(lotId))).write(
+        ItemLotsCompanion(snoozeUntil: Value(iso), updatedAt: Value(now)),
+      );
+      await _writeLog(
+        itemId: lot.itemId,
+        actionType: InventoryActionType.update.storageValue,
+        createdAt: now,
+        lotId: lotId,
+        note: 'snooze_until=$iso',
+      );
+    });
+  }
+
+  @override
+  Future<void> clearSnooze(String lotId) async {
+    await _db.transaction(() async {
+      final lot = await _getLotRow(lotId);
+      if (lot == null || lot.deletedAt != null) {
+        throw EntityNotFoundException('Lot', lotId);
+      }
+      final now = _clock.now().millisecondsSinceEpoch;
+      await (_db.update(
+        _db.itemLots,
+      )..where((tbl) => tbl.id.equals(lotId))).write(
+        ItemLotsCompanion(
+          snoozeUntil: const Value(null),
+          updatedAt: Value(now),
+        ),
+      );
+      await _writeLog(
+        itemId: lot.itemId,
+        actionType: InventoryActionType.update.storageValue,
+        createdAt: now,
+        lotId: lotId,
+        note: 'clear_snooze',
+      );
+    });
   }
 
   // -- validation helpers ---------------------------------------------------

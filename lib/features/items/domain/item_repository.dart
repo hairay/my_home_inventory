@@ -1,5 +1,6 @@
 import 'package:my_home_inventory/core/database/app_database.dart';
 import 'package:my_home_inventory/core/interfaces/capability_interfaces.dart';
+import 'package:my_home_inventory/features/items/domain/due_card.dart';
 import 'package:my_home_inventory/features/items/domain/item_patch.dart';
 import 'package:my_home_inventory/features/items/domain/lot_draft.dart';
 import 'package:my_home_inventory/features/items/domain/lot_patch.dart';
@@ -209,4 +210,42 @@ abstract class ItemRepository {
   /// [change.previousQuantity]，並寫入一筆 note 為 `undo` 的 `ADJUST`
   /// log（保留完整稽核軌跡）。
   Future<void> undoQuantityChange(QuantityChange change);
+
+  /// Live query of due-lot candidates for the home to-do cards（首頁待辦
+  /// 卡片的候選批次，US-03）：作用中物品之作用中批次、`quantity > 0`、
+  /// `expiry_date IS NOT NULL`，且未被延後（`snooze_until IS NULL OR
+  /// snooze_until <= :todayIso`，延後日當天即重新納入）。`location_path`
+  /// 以 LEFT JOIN `items_fts`（`item_id`）取得；資料（items／item_lots/
+  /// items_fts）變動後發出新值。
+  ///
+  /// 查詢另加上界 `expiry_date <= :horizonIso`（[todayIso] + 30 天）：
+  /// 提醒門檻 `remind_days_before` 經 API 硬性限 1–30（schema CHECK），
+  /// 分類器能判定為過期／快到期的批次到期日必然 ≤ 今天 + 30 天，故此
+  /// 上界與 `classifyDueLots` 的結果語意等價，同時命中
+  /// `idx_lots_expiry`，避免掃描全部有到期日的批次。
+  ///
+  /// [todayIso] 為 `'YYYY-MM-DD'`（由呼叫端以注入時鐘算出，禁止
+  /// `DateTime.now()`）。到期日以 `tryParseIsoDateLenient` 寬容解析，
+  /// 歷史壞值的候選被排除（上報、不讓單筆壞資料擊垮整個 stream）。
+  /// 排序由 `classifyDueLots`（領域層）負責，本查詢不保證順序。
+  Stream<List<DueLotCandidate>> watchDueLotCandidates({
+    required String todayIso,
+  });
+
+  /// Live query of low-stock items（低庫存卡片）：作用中物品、
+  /// `min_quantity IS NOT NULL`，且作用中批次數量總和 ≤ `min_quantity`
+  /// （等於門檻亦屬低庫存）。`location_path` 同
+  /// [watchDueLotCandidates]；補貨／扣減後自動發出新值。
+  Stream<List<LowStockItem>> watchLowStockItems();
+
+  /// 把批次 [lotId] 的 `snooze_until` 設為 [date]（`'YYYY-MM-DD'`；
+  /// 右滑「明天再提醒」），單一交易並寫入 `UPDATE` log（note
+  /// `snooze_until=<ISO>`）。批次不存在或已軟刪除 →
+  /// [EntityNotFoundException]，資料庫不變。
+  Future<void> snoozeLotUntil(String lotId, DateTime date);
+
+  /// 清除批次 [lotId] 的 `snooze_until`（`NULL`；Undo 延後），單一交易
+  /// 並寫入 `UPDATE` log（note `clear_snooze`）。批次不存在或已軟刪除 →
+  /// [EntityNotFoundException]，資料庫不變。
+  Future<void> clearSnooze(String lotId);
 }
