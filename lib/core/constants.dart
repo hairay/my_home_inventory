@@ -15,3 +15,6 @@ const int kSearchResultLimit = 100;
 /// trigram tokenizer 無法回答 1–2 字查詢，短查詢改走 LIKE
 /// （DATABASE_DESIGN.md §3.2）。
 const int kMinTrigramQueryLength = 3;
+
+/// SQLite 資料庫檔名，位於 `getApplicationDocumentsDirectory()` 之下。
+const String kDatabaseFileName = 'my_home_inventory.db';

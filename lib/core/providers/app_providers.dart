@@ -1,0 +1,52 @@
+import 'dart:io';
+
+import 'package:drift/drift.dart';
+import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:my_home_inventory/core/constants.dart';
+import 'package:my_home_inventory/core/database/app_database.dart';
+import 'package:my_home_inventory/core/interfaces/notification_service.dart';
+import 'package:my_home_inventory/core/interfaces/preferences_store.dart';
+import 'package:my_home_inventory/core/services/noop_notification_service.dart';
+import 'package:my_home_inventory/core/services/shared_preferences_store.dart';
+import 'package:my_home_inventory/core/utils/clock.dart';
+
+/// 注入式時間來源；正式環境為 [SystemClock]，測試可覆寫為固定時間。
+final clockProvider = Provider<Clock>((ref) => const SystemClock());
+
+/// 應用程式資料庫（SQLite）。
+///
+/// 以 [LazyDatabase] 延後開啟：首次查詢時才取得
+/// `getApplicationDocumentsDirectory()` 並以
+/// `NativeDatabase.createInBackground` 於背景 isolate 開啟
+/// [kDatabaseFileName]。
+final databaseProvider = Provider<AppDatabase>((ref) {
+  final AppDatabase db = AppDatabase(
+    LazyDatabase(() async {
+      final Directory dir = await getApplicationDocumentsDirectory();
+      return NativeDatabase.createInBackground(
+        File(p.join(dir.path, kDatabaseFileName)),
+      );
+    }),
+  );
+  ref.onDispose(db.close);
+  return db;
+});
+
+/// 使用者偏好儲存；正式環境以 shared_preferences 實作。
+final preferencesStoreProvider = FutureProvider<PreferencesStore>((ref) async {
+  final SharedPreferences prefs = await SharedPreferences.getInstance();
+  return SharedPreferencesStore(prefs);
+});
+
+/// 通知能力；P2-0 為 Noop 佔位實作，P2-7 替換為真正實作。
+final notificationServiceProvider = Provider<NotificationService>((ref) {
+  return const NoopNotificationService();
+});
+
+// 各 Repository 的 provider 依功能放置於 `lib/features/<f>/data/`
+// 的 *_repository_providers.dart，避免 core 反向依賴 features。
