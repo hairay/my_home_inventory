@@ -6,6 +6,7 @@ import 'package:my_home_inventory/core/database/fts/fts_sync.dart';
 import 'package:my_home_inventory/core/database/tables/enums.dart';
 import 'package:my_home_inventory/core/exceptions/domain_exceptions.dart';
 import 'package:my_home_inventory/core/interfaces/capability_interfaces.dart';
+import 'package:my_home_inventory/core/utils/calendar_date.dart';
 import 'package:my_home_inventory/core/utils/clock.dart';
 import 'package:my_home_inventory/core/utils/iso_date.dart';
 
@@ -697,7 +698,9 @@ class DriftItemRepository implements ItemRepository {
     // classifyDueLots 語意等價並命中 idx_lots_expiry。
     final DateTime today = parseIsoDate(todayIso);
     final String horizonIso = formatIsoDate(
-      DateTime.utc(today.year, today.month, today.day + _dueHorizonDays),
+      calendarDate(
+        DateTime(today.year, today.month, today.day + _dueHorizonDays),
+      ),
     );
     final query =
         _db.select(_db.itemLots).join([
