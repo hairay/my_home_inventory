@@ -165,6 +165,25 @@ void main() {
       expect(await _logsOf(db), hasLength(logCount));
     });
 
+    test('consumeLot 與 adjustLotQuantity 拒絕 NaN 與 Infinity', () async {
+      final snapshot = await _lotSnapshot(db, milkId);
+      final logCount = (await _logsOf(db)).length;
+
+      for (final invalid in [double.nan, double.infinity]) {
+        await expectLater(
+          items.consumeLot(l2, quantity: invalid),
+          throwsA(isA<InvalidQuantityException>()),
+        );
+        await expectLater(
+          items.adjustLotQuantity(l2, invalid),
+          throwsA(isA<InvalidQuantityException>()),
+        );
+      }
+
+      expect(await _lotSnapshot(db, milkId), snapshot);
+      expect(await _logsOf(db), hasLength(logCount));
+    });
+
     test('consumeLot(L2, quantity: 3) 超扣拋例外且 L2 仍為 2', () async {
       await expectLater(
         items.consumeLot(l2, quantity: 3),

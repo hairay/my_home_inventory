@@ -402,8 +402,8 @@ class DriftItemRepository implements ItemRepository {
 
   @override
   Future<void> consumeLot(String lotId, {double quantity = 1}) async {
-    if (quantity <= 0) {
-      throw InvalidQuantityException('扣減數量必須為正數（收到：$quantity）');
+    if (quantity <= 0 || !quantity.isFinite) {
+      throw InvalidQuantityException('扣減數量必須為正的有限數（收到：$quantity）');
     }
     await _db.transaction(() async {
       await _consumeInTransaction(lotId, quantity);
@@ -477,8 +477,8 @@ class DriftItemRepository implements ItemRepository {
     double newQuantity, {
     String? note,
   }) async {
-    if (newQuantity < 0) {
-      throw InvalidQuantityException('數量不得為負數（收到：$newQuantity）');
+    if (newQuantity < 0 || !newQuantity.isFinite) {
+      throw InvalidQuantityException('數量不得為負數且必須為有限數（收到：$newQuantity）');
     }
     return _db.transaction(() async {
       final lot = await _getLotRow(lotId);
