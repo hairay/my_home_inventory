@@ -40,6 +40,27 @@ final class NodeActionsNotifier extends AsyncNotifier<void> {
     });
   }
 
+  /// 於 [parentId] 下建立容器（容器內容頁「新增容器」入口；名稱 trim 後
+  /// 不得空白，違者 ArgumentError 且 state 轉為 AsyncError）。
+  Future<bool> createContainer(
+    String parentId,
+    String name,
+    TemplateType templateType,
+  ) {
+    return _run(() async {
+      final SpaceTemplateData template = spaceTemplateDataFor(templateType);
+      await ref
+          .read(nodeRepositoryProvider)
+          .createContainer(
+            parentId,
+            name,
+            templateType,
+            iconName: template.iconName,
+            colorHex: template.colorHex,
+          );
+    });
+  }
+
   /// 改名（子樹 FTS 麵包屑由 repository 一併刷新）。
   Future<bool> renameNode(String nodeId, String name) {
     return _run(
