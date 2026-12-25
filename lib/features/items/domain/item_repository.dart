@@ -100,6 +100,17 @@ abstract class ItemRepository {
   /// an expiry date sort last (FEFO reading order).
   Future<List<ItemLot>> activeLots(String itemId);
 
+  /// Live query of the active items inside [nodeId], ordered by `name, id`.
+  Stream<List<Item>> watchItemsInNode(String nodeId);
+
+  /// Live query of the active item with [itemId]; emits null when it is
+  /// missing or soft-deleted.
+  Stream<Item?> watchItem(String itemId);
+
+  /// Live query of the active lots of [itemId], same ordering as
+  /// [activeLots] (FEFO).
+  Stream<List<ItemLot>> watchActiveLots(String itemId);
+
   /// Sum of the quantities of [itemId]'s active lots; 0 when it has none.
   Future<double> totalQuantity(String itemId);
 }

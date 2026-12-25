@@ -305,19 +305,51 @@ class DriftItemRepository implements ItemRepository {
 
   @override
   Future<List<ItemLot>> activeLots(String itemId) {
-    return (_db.select(_db.itemLots)
-          ..where((tbl) => tbl.itemId.equals(itemId))
+    return _activeLotsQuery(itemId).get();
+  }
+
+  @override
+  Stream<List<Item>> watchItemsInNode(String nodeId) {
+    return (_db.select(_db.items)
+          ..where((tbl) => tbl.nodeId.equals(nodeId))
           ..where((tbl) => tbl.deletedAt.isNull())
-          // FEFO: expiry ascending; lots without an expiry date go last.
           ..orderBy([
-            (tbl) => OrderingTerm(
-              expression: tbl.expiryDate.isNull(),
-              mode: OrderingMode.asc,
-            ),
-            (tbl) => OrderingTerm.asc(tbl.expiryDate),
+            (tbl) => OrderingTerm.asc(tbl.name),
             (tbl) => OrderingTerm.asc(tbl.id),
           ]))
-        .get();
+        .watch();
+  }
+
+  @override
+  Stream<Item?> watchItem(String itemId) {
+    final query = _db.select(_db.items)..where((tbl) => tbl.id.equals(itemId));
+    return query.watchSingleOrNull().map(
+      (Item? item) => (item == null || item.deletedAt != null) ? null : item,
+    );
+  }
+
+  @override
+  Stream<List<ItemLot>> watchActiveLots(String itemId) {
+    return _activeLotsQuery(itemId).watch();
+  }
+
+  /// Active lots of [itemId] in FEFO order; shared by [activeLots] and
+  /// [watchActiveLots] so both always agree on ordering.
+  SimpleSelectStatement<$ItemLotsTable, ItemLot> _activeLotsQuery(
+    String itemId,
+  ) {
+    return _db.select(_db.itemLots)
+      ..where((tbl) => tbl.itemId.equals(itemId))
+      ..where((tbl) => tbl.deletedAt.isNull())
+      // FEFO: expiry ascending; lots without an expiry date go last.
+      ..orderBy([
+        (tbl) => OrderingTerm(
+          expression: tbl.expiryDate.isNull(),
+          mode: OrderingMode.asc,
+        ),
+        (tbl) => OrderingTerm.asc(tbl.expiryDate),
+        (tbl) => OrderingTerm.asc(tbl.id),
+      ]);
   }
 
   @override

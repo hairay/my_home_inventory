@@ -88,7 +88,32 @@ class DriftNodeRepository implements NodeRepository {
 
   @override
   Future<List<Node>> listActiveChildren(String? parentId) {
-    final query = _db.select(_db.nodes)
+    return _activeChildrenQuery(parentId).get();
+  }
+
+  @override
+  Stream<List<Node>> watchSpaces() => watchActiveChildren(null);
+
+  @override
+  Stream<List<Node>> watchActiveChildren(String? parentId) {
+    return _activeChildrenQuery(parentId).watch();
+  }
+
+  @override
+  Stream<Node?> watchNode(String id) {
+    final query = _db.select(_db.nodes)..where((tbl) => tbl.id.equals(id));
+    return query.watchSingleOrNull().map(
+      (Node? node) => (node == null || node.deletedAt != null) ? null : node,
+    );
+  }
+
+  /// Active children of [parentId] (null = root) ordered by `sort_order,
+  /// name`; shared by [listActiveChildren] and [watchActiveChildren] so both
+  /// always agree on ordering.
+  SimpleSelectStatement<$NodesTable, Node> _activeChildrenQuery(
+    String? parentId,
+  ) {
+    return _db.select(_db.nodes)
       ..where((tbl) => tbl.deletedAt.isNull())
       ..where(
         (tbl) => parentId == null
@@ -99,7 +124,6 @@ class DriftNodeRepository implements NodeRepository {
         (tbl) => OrderingTerm.asc(tbl.sortOrder),
         (tbl) => OrderingTerm.asc(tbl.name),
       ]);
-    return query.get();
   }
 
   @override
