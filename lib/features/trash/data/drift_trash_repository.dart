@@ -335,6 +335,77 @@ class DriftTrashRepository implements TrashRepository {
     });
   }
 
+  /// 作用中批次的即時查詢（契約見 [TrashRepository.watchDeletedBatches]）。
+  ///
+  /// 單一 `UNION ALL` 查詢取出所有帶 `delete_batch_id` 的節點列與物品列
+  /// （`is_node` 區分來源），以 `deleted_at DESC, is_node DESC, name` 排序
+  /// 後在 Dart 端分組：同一 batchId 的列計數即為 nodeCount／itemCount，
+  /// 排序保證「節點名在前、物品名在後、各依名稱」。`readsFrom` 同時涵蓋
+  /// nodes 與 items，還原或新增軟刪除時 drift 自動重查並發出新值。
+  @override
+  Stream<List<DeletedBatchInfo>> watchDeletedBatches() {
+    return _db
+        .customSelect(
+          'SELECT delete_batch_id AS batch_id, deleted_at AS deleted_at, '
+          '1 AS is_node, name AS name '
+          'FROM nodes '
+          'WHERE delete_batch_id IS NOT NULL AND deleted_at IS NOT NULL '
+          'UNION ALL '
+          'SELECT delete_batch_id, deleted_at, 0, name '
+          'FROM items '
+          'WHERE delete_batch_id IS NOT NULL AND deleted_at IS NOT NULL '
+          'ORDER BY deleted_at DESC, is_node DESC, name ASC',
+          readsFrom: {_db.nodes, _db.items},
+        )
+        .watch()
+        .map(_groupDeletedBatches);
+  }
+
+  /// 把「每列一個節點／物品」的查詢結果依 batchId 分組為批次清單
+  /// （刪除時間新 → 舊，同一時間依 batchId）。同批各列的 `deleted_at`
+  /// 相同；若資料不一致則取最早者，確保結果穩定。
+  static List<DeletedBatchInfo> _groupDeletedBatches(List<QueryRow> rows) {
+    final Map<String, _DeletedBatchRows> byBatchId =
+        <String, _DeletedBatchRows>{};
+    for (final QueryRow row in rows) {
+      final String batchId = row.read<String>('batch_id');
+      final _DeletedBatchRows batch = byBatchId.putIfAbsent(
+        batchId,
+        () => _DeletedBatchRows(batchId),
+      );
+      final int deletedAt = row.read<int>('deleted_at');
+      if (batch.deletedAt == null || deletedAt < batch.deletedAt!) {
+        batch.deletedAt = deletedAt;
+      }
+      if (row.read<int>('is_node') == 1) {
+        batch.nodeNames.add(row.read<String>('name'));
+      } else {
+        batch.itemNames.add(row.read<String>('name'));
+      }
+    }
+    final List<DeletedBatchInfo> batches =
+        <DeletedBatchInfo>[
+          for (final _DeletedBatchRows batch in byBatchId.values)
+            DeletedBatchInfo(
+              batchId: batch.batchId,
+              deletedAt: DateTime.fromMillisecondsSinceEpoch(
+                batch.deletedAt!,
+                isUtc: true,
+              ),
+              nodeCount: batch.nodeNames.length,
+              itemCount: batch.itemNames.length,
+              sampleNames: <String>[
+                ...batch.nodeNames,
+                ...batch.itemNames,
+              ].take(DeletedBatchInfo.maxSampleNames).toList(growable: false),
+            ),
+        ]..sort((DeletedBatchInfo a, DeletedBatchInfo b) {
+          final int byTime = b.deletedAt.compareTo(a.deletedAt);
+          return byTime != 0 ? byTime : a.batchId.compareTo(b.batchId);
+        });
+    return batches;
+  }
+
   /// 刪除節點列（葉到根）、FTS 列與各關聯表列，回傳刪除筆數。
   ///
   /// 規格（DATABASE_DESIGN.md §4.3 + 任務政策）：
@@ -592,4 +663,15 @@ class DriftTrashRepository implements TrashRepository {
           );
     }
   }
+}
+
+/// 分組期間累積單一批次的列（`deletedAt` 為該批最早的 `deleted_at`；
+/// 名稱清單沿用查詢的排序）。
+final class _DeletedBatchRows {
+  _DeletedBatchRows(this.batchId);
+
+  final String batchId;
+  int? deletedAt;
+  final List<String> nodeNames = <String>[];
+  final List<String> itemNames = <String>[];
 }

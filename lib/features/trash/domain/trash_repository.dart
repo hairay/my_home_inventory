@@ -79,6 +79,68 @@ class RestoreResult {
   const RestoreResult({required this.nodeCount, required this.itemCount});
 }
 
+/// 「最近刪除」中的一個作用中批次（同一 `delete_batch_id` 的 nodes／
+/// items），供最近刪除頁顯示與整批還原。
+class DeletedBatchInfo {
+  /// 建立批次資訊。
+  const DeletedBatchInfo({
+    required this.batchId,
+    required this.deletedAt,
+    required this.nodeCount,
+    required this.itemCount,
+    required this.sampleNames,
+  });
+
+  /// [sampleNames] 的上限。
+  static const int maxSampleNames = 5;
+
+  /// 批次 id（`delete_batch_id`）。
+  final String batchId;
+
+  /// 批次的刪除時間（`deleted_at`；同批各列相同，UTC instant）。
+  final DateTime deletedAt;
+
+  /// 目前標記為此批次的節點數。
+  final int nodeCount;
+
+  /// 目前標記為此批次的物品數。
+  final int itemCount;
+
+  /// 代表性名稱，最多 [maxSampleNames] 個：先節點名、再物品名，兩組
+  /// 各依名稱排序（SQLite BINARY collation，即 UTF-8 碼點序）。
+  final List<String> sampleNames;
+
+  @override
+  bool operator ==(Object other) {
+    return other is DeletedBatchInfo &&
+        other.batchId == batchId &&
+        other.deletedAt == deletedAt &&
+        other.nodeCount == nodeCount &&
+        other.itemCount == itemCount &&
+        _sameNames(other.sampleNames);
+  }
+
+  bool _sameNames(List<String> other) {
+    if (other.length != sampleNames.length) {
+      return false;
+    }
+    for (var i = 0; i < sampleNames.length; i++) {
+      if (other[i] != sampleNames[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(batchId, deletedAt, nodeCount, itemCount);
+
+  @override
+  String toString() =>
+      'DeletedBatchInfo($batchId, ${deletedAt.toIso8601String()}, '
+      'nodes: $nodeCount, items: $itemCount, $sampleNames)';
+}
+
 /// Repository contract for the “recently deleted” lifecycle
 /// (DATABASE_DESIGN.md §4.2): whole-subtree soft delete and whole-batch
 /// restore. Node/item deletion is intentionally not part of the spaces
@@ -101,6 +163,12 @@ abstract class TrashRepository {
   /// the matching identifiers) and rebuilds the FTS rows of the restored
   /// items.
   Future<RestoreResult> restoreBatch(String batchId);
+
+  /// 作用中「最近刪除」批次的即時查詢：以 `delete_batch_id` 分組，批次
+  /// 集合為 nodes 與 items 的聯集（僅含節點、沒有物品的批次也會列出），
+  /// 依刪除時間新 → 舊（同一時間再依 batchId）。還原或新增軟刪除後自動
+  /// 發出新值；訂閱的第一筆事件為當下的批次清單。
+  Stream<List<DeletedBatchInfo>> watchDeletedBatches();
 
   /// Hard-deletes rows soft-deleted more than [kSoftDeleteRetentionDays] ago
   /// (DATABASE_DESIGN.md §4.3), inside one transaction:

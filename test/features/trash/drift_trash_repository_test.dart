@@ -8,8 +8,10 @@ import 'package:my_home_inventory/core/exceptions/domain_exceptions.dart';
 import 'package:my_home_inventory/features/items/data/drift_item_repository.dart';
 import 'package:my_home_inventory/features/spaces/data/drift_node_repository.dart';
 import 'package:my_home_inventory/features/trash/data/drift_trash_repository.dart';
+import 'package:my_home_inventory/features/trash/domain/trash_repository.dart';
 
 import '../../helpers/fixed_clock.dart';
+import '../../helpers/stream_watcher.dart';
 import '../../helpers/test_database.dart';
 
 final DateTime _deleteTime = DateTime.utc(2026, 1, 1, 12, 0);
@@ -919,6 +921,32 @@ void main() {
       expect(await _fullState(db), before);
     });
 
+    test('過期節點下仍有作用中物品（子孫節點皆已過期）→ 拋 StateError 且 DB 完全不變', () async {
+      final db = createTestDatabase();
+      await _seedTree(db);
+      // B/D/E 皆於 31 天前軟刪除，但其下的 i1、i2 仍作用中。
+      await db.customStatement(
+        'UPDATE nodes SET deleted_at = ?, updated_at = ? '
+        "WHERE id IN ('B', 'D', 'E')",
+        [_t31Millis, _t31Millis],
+      );
+      final before = await _fullState(db);
+
+      final repo = DriftTrashRepository(db, clock: FixedClock(_purgeTime));
+      await expectLater(
+        repo.purgeExpired(),
+        throwsA(
+          isA<StateError>().having(
+            (StateError error) => error.message,
+            'message',
+            contains('過期節點下存在作用中或刪除未滿'),
+          ),
+        ),
+      );
+
+      expect(await _fullState(db), before);
+    });
+
     test('無任何過期資料 → 回傳全零、relativePaths 空且不更動任何列', () async {
       final db = createTestDatabase();
       await _seedTree(db);
@@ -940,6 +968,190 @@ void main() {
       expect(result.removedFtsRows, 0);
       expect(result.relativePaths, isEmpty);
       expect(await _fullState(db), before);
+    });
+  });
+
+  group('watchDeletedBatches（最近刪除批次清單）', () {
+    // ASCII 名稱的樹，便於以固定順序斷言 sampleNames：
+    // Home → Box（Apple、Banana）、Shelf（Cherry、Durian、Eggplant、Fig）、
+    //         Empty（無物品）；另有 Root 直屬物品 Zucchini。
+    Future<void> seedNamedTree(AppDatabase db) async {
+      Future<void> node(String id, String name, String? parentId) {
+        return db.customStatement(
+          'INSERT INTO nodes (id, parent_id, name, node_type, template_type, '
+          'material_path, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          <Object?>[
+            id,
+            parentId,
+            name,
+            parentId == null ? 'SPACE' : 'CONTAINER',
+            'CUSTOM',
+            parentId == null ? '/$id/' : '/$parentId/$id/',
+            _seedTime,
+          ],
+        );
+      }
+
+      Future<void> item(String id, String nodeId, String name) {
+        return db.customStatement(
+          'INSERT INTO items (id, node_id, name, updated_at) '
+          'VALUES (?, ?, ?, ?)',
+          <Object?>[id, nodeId, name, _seedTime],
+        );
+      }
+
+      await node('home', 'Home', null);
+      await node('box', 'Box', 'home');
+      await node('shelf', 'Shelf', 'home');
+      await node('empty', 'Empty', 'home');
+      await item('apple', 'box', 'Apple');
+      await item('banana', 'box', 'Banana');
+      await item('cherry', 'shelf', 'Cherry');
+      await item('durian', 'shelf', 'Durian');
+      await item('eggplant', 'shelf', 'Eggplant');
+      await item('fig', 'shelf', 'Fig');
+      await item('zucchini', 'home', 'Zucchini');
+    }
+
+    final DateTime t0 = DateTime.utc(2026, 2, 1, 9, 0);
+    final DateTime t1 = DateTime.utc(2026, 2, 3, 9, 0);
+    final DateTime t2 = DateTime.utc(2026, 2, 5, 9, 0);
+    final DateTime t3 = DateTime.utc(2026, 2, 7, 9, 0);
+
+    test('以 delete_batch_id 分組：節點數／物品數正確、deleted_at 為批次時間、依刪除時間新→舊', () async {
+      final db = createTestDatabase();
+      await seedNamedTree(db);
+      // 四個批次，刪除時間 T0 < T1 < T2 < T3。
+      final batch0 = await DriftTrashRepository(
+        db,
+        clock: FixedClock(t0),
+      ).softDeleteSubtree('empty'); // 僅節點
+      final batch1 = await DriftTrashRepository(
+        db,
+        clock: FixedClock(t1),
+      ).softDeleteSubtree('box');
+      final batch2 = await DriftTrashRepository(
+        db,
+        clock: FixedClock(t2),
+      ).softDeleteSubtree('shelf');
+      final batch3 = await DriftTrashRepository(
+        db,
+        clock: FixedClock(t3),
+      ).softDeleteItem('zucchini');
+      final repo = DriftTrashRepository(db, clock: FixedClock(t3));
+
+      final List<DeletedBatchInfo> batches = await repo
+          .watchDeletedBatches()
+          .first;
+
+      expect(batches.map((DeletedBatchInfo b) => b.batchId).toList(), [
+        batch3.batchId, // T3：單一物品
+        batch2.batchId, // T2
+        batch1.batchId, // T1
+        batch0.batchId, // T0：僅節點
+      ]);
+      final DeletedBatchInfo single = batches[0];
+      expect(single.nodeCount, 0);
+      expect(single.itemCount, 1);
+      expect(single.sampleNames, ['Zucchini']);
+      final DeletedBatchInfo shelf = batches[1];
+      expect(shelf.nodeCount, 1);
+      expect(shelf.itemCount, 4);
+      expect(shelf.deletedAt, t2);
+      final DeletedBatchInfo box = batches[2];
+      expect(box.nodeCount, 1);
+      expect(box.itemCount, 2);
+      expect(box.deletedAt, t1);
+      final DeletedBatchInfo emptyOnly = batches[3];
+      expect(emptyOnly.nodeCount, 1);
+      expect(emptyOnly.itemCount, 0);
+      expect(emptyOnly.deletedAt, t0);
+    });
+
+    test('sampleNames：先節點名再物品名、各依名稱排序、上限 5 個', () async {
+      final db = createTestDatabase();
+      await seedNamedTree(db);
+      final repo = DriftTrashRepository(db, clock: FixedClock(t1));
+      await repo.softDeleteSubtree('home');
+
+      final DeletedBatchInfo batch =
+          (await repo.watchDeletedBatches().first).single;
+
+      // 4 個節點（Box、Empty、Home、Shelf）＋ 7 件物品（含 Home 直屬的
+      // Zucchini），只取前 5 個：節點名依名稱排序優先，其後才是物品名。
+      expect(batch.nodeCount, 4);
+      expect(batch.itemCount, 7);
+      expect(batch.sampleNames, ['Box', 'Empty', 'Home', 'Shelf', 'Apple']);
+      expect(batch.sampleNames, hasLength(DeletedBatchInfo.maxSampleNames));
+    });
+
+    test('僅含節點的批次（子樹無物品）也會列出，sampleNames 為節點名', () async {
+      final db = createTestDatabase();
+      await seedNamedTree(db);
+      final repo = DriftTrashRepository(db, clock: FixedClock(t0));
+      final deleted = await repo.softDeleteSubtree('empty');
+
+      final List<DeletedBatchInfo> batches = await repo
+          .watchDeletedBatches()
+          .first;
+
+      expect(batches, hasLength(1));
+      final DeletedBatchInfo batch = batches.single;
+      expect(batch.batchId, deleted.batchId);
+      expect(batch.nodeCount, 1);
+      expect(batch.itemCount, 0);
+      expect(batch.sampleNames, ['Empty']);
+      expect(batch.deletedAt, t0);
+    });
+
+    test('無軟刪除資料時為空清單', () async {
+      final db = createTestDatabase();
+      await seedNamedTree(db);
+      final repo = DriftTrashRepository(db, clock: FixedClock(t1));
+
+      expect(await repo.watchDeletedBatches().first, isEmpty);
+    });
+
+    test('還原後批次消失；新的軟刪除後出現（live query）', () async {
+      final db = createTestDatabase();
+      await seedNamedTree(db);
+      final repo = DriftTrashRepository(db, clock: FixedClock(t1));
+      final watcher = StreamWatcher<List<DeletedBatchInfo>>(
+        repo.watchDeletedBatches(),
+      );
+      addTearDown(watcher.dispose);
+
+      // 第一筆：初始狀態（空）。
+      expect(await watcher.next(), isEmpty);
+
+      // 新的軟刪除 → 出現一個批次。
+      final Future<List<DeletedBatchInfo>> deleteEvent = watcher.next();
+      final deleted = await repo.softDeleteItem('zucchini');
+      final List<DeletedBatchInfo> afterDelete = await deleteEvent;
+      expect(afterDelete, hasLength(1));
+      expect(afterDelete.single.batchId, deleted.batchId);
+      expect(afterDelete.single.itemCount, 1);
+
+      // 還原 → 批次消失。
+      final Future<List<DeletedBatchInfo>> restoreEvent = watcher.next();
+      await repo.restoreBatch(deleted.batchId);
+      expect(await restoreEvent, isEmpty);
+
+      // 再次軟刪除（子樹）→ 新批次出現。
+      final Future<List<DeletedBatchInfo>> againEvent = watcher.next();
+      final again = await repo.softDeleteSubtree('shelf');
+      final List<DeletedBatchInfo> afterAgain = await againEvent;
+      expect(afterAgain, hasLength(1));
+      expect(afterAgain.single.batchId, again.batchId);
+      expect(afterAgain.single.itemCount, 4);
+      expect(afterAgain.single.nodeCount, 1);
+      expect(afterAgain.single.sampleNames, [
+        'Shelf',
+        'Cherry',
+        'Durian',
+        'Eggplant',
+        'Fig',
+      ]);
     });
   });
 }
