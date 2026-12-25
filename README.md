@@ -1,9 +1,9 @@
 # my_home_inventory
 
 居家物品與效期管理 App（離線優先；Android / iOS 為主，預留桌面擴充）。
-目前處於 **Phase 1（資料庫與核心邏輯）已完成** 的狀態，尚未有任何 UI 功能。
+目前處於 **Phase 1（資料庫與核心邏輯）與 Phase 2（主要 UI、搜尋、標籤、最近刪除與每日提醒）已完成** 的狀態。
 
-## 目前狀態：Phase 1 已完成範圍
+## 目前狀態：Phase 1 / Phase 2 已完成範圍
 
 * **Drift schema v1**：10 張核心表 + `items_fts`（FTS5 `trigram`）+ 軟刪除 trigger，
   以 `lib/core/database/schema_sql.dart` 經 SQLite 驗證的 DDL 建庫（未用 `m.createAll()`），
@@ -23,8 +23,13 @@
 * **媒體檔清理**：`MediaFileCleanupService` 在 purge 交易 commit 後刪除無引用實體檔，
   含路徑逃逸（`..`、絕對路徑）防護。
 
-尚未開始：Phase 2 UI 與通知、Phase 3 相機／OCR 整合、Phase 4 備份、Phase 5 進階功能
-（`lib/features/home|camera_capture|settings/` 目前僅為佔位目錄）。
+* **主要 UI 與通知（Phase 2）**：首頁待辦卡片（已過期／快到期／低庫存、左滑用完與右滑延後）、
+  空間與容器總覽／內容頁（網格與條列、防循環搬移）、物品詳情與多批次編輯、
+  搜尋與篩選面板、標籤管理、最近刪除批次還原、設定頁、每日彙整通知與 Android
+  `BootReceiver` 開機重排。
+
+尚未開始：Phase 3 相機／OCR 整合、Phase 4 備份與匯出、Phase 5 進階功能
+（`lib/features/camera_capture/` 目前僅為佔位頁）。
 
 ## 目錄結構（feature-first Clean Architecture）
 
@@ -96,8 +101,6 @@ python tools/test_db_and_ocr.py   # Sprint 0 歷史驗證腳本
   `idx_*_delete_batch`；批次還原對這兩表的查詢在大量資料下可能較慢。
 * **容器搬移不寫逐 item log**：`moveNode` 只改節點與 FTS，未為子樹內每個物品補
   `MOVE` 紀錄（物品自身的搬移走 `ItemRepository.moveItem` 才有 log）。
-* **LIKE 路由麵包屑逐筆查詢**：1–2 字查詢的每個命中都會另發一則
-  `nodeBreadcrumb` 查詢，大量命中時有 N+1 查詢成本。
 * **PRD 搜尋 KPI 未量測**：PRD §7 的搜尋耗時／命中率 KPI 尚未建立量測機制。
 * **purge 政策為全有或全無**：`purgeExpired()` 若遇到「過期節點下仍有作用中／
   未滿 30 天子孫」的不一致狀態（僅可能由直接 SQL 造成），會拋出例外並回滾整個
