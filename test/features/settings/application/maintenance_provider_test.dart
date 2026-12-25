@@ -285,7 +285,7 @@ void main() {
       expect(state.value?.ranAt, _purgeTime);
     });
 
-    test('啟動清理失敗：只上報（library maintenance）、state 回復為先前值、不拋出', () async {
+    test('啟動清理失敗：state 轉為 AsyncError（設定頁副標題可見）、上報 maintenance、不拋出', () async {
       final repo = CountingTrashRepository()
         ..purgeError = StateError('測試用：啟動清理失敗');
       final container = createContainer(repo);
@@ -297,9 +297,11 @@ void main() {
       expect(reported, hasLength(1));
       expect(reported.single.library, 'maintenance');
       expect(reported.single.exception, isA<StateError>());
+      // 與手動清理失敗同一呈現：state 為 AsyncError（「上次清理未完成」
+      // 副標題覆蓋自動與手動兩種來源）；`.value` 為 null（無摘要可顯示）。
       expect(
         container.read(lastMaintenanceProvider),
-        isA<AsyncData<MaintenanceSummary?>>(),
+        isA<AsyncError<MaintenanceSummary?>>(),
       );
       expect(container.read(lastMaintenanceProvider).value, isNull);
     });

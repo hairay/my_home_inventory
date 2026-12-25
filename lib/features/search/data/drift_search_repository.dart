@@ -301,11 +301,25 @@ class DriftSearchRepository implements SearchRepository {
     );
   }
 
+  /// 把查詢列轉為 [SearchHit]，並做 **keep-first 去重**（依 `hit.itemId`，
+  /// 同一物品只保留第一列）：FTS／LIKE／無查詢三路由在此一處覆蓋——
+  ///
+  /// * FTS 路由：基底查詢已 `GROUP BY item_id` 去重，此處為保險。
+  /// * LIKE／無查詢路由：`LEFT JOIN items_fts` 於索引殘留同一 `item_id`
+  ///   的重複列（歷史資料、同步中斷）時會產生重複列（LIKE 的 DISTINCT
+  ///   無法涵蓋 location_path 不同的殘留列；無查詢路由無 DISTINCT），
+  ///   keep-first 依輸入順序只留第一列，三路由皆不重複。
   List<SearchHit> _rowsToHits(List<QueryRow> rows) {
-    return <SearchHit>[
-      for (final QueryRow row in rows)
+    final List<SearchHit> hits = <SearchHit>[];
+    final Set<String> seenItemIds = <String>{};
+    for (final QueryRow row in rows) {
+      final String itemId = row.read<String>('item_id');
+      if (!seenItemIds.add(itemId)) {
+        continue;
+      }
+      hits.add(
         SearchHit(
-          itemId: row.read<String>('item_id'),
+          itemId: itemId,
           name: row.read<String>('item_name'),
           nodeId: row.read<String>('node_id'),
           remindDaysBefore: row.readNullable<int>('remind_days_before'),
@@ -315,7 +329,9 @@ class DriftSearchRepository implements SearchRepository {
             row.readNullable<String>('earliest_expiry'),
           ),
         ),
-    ];
+      );
+    }
+    return hits;
   }
 
   /// 位置篩選節點的 `material_path`；節點不存在或已軟刪除時為 null。

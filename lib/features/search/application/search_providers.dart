@@ -1,13 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'package:my_home_inventory/core/database/app_database.dart';
 import 'package:my_home_inventory/core/providers/app_providers.dart';
 import 'package:my_home_inventory/features/search/data/search_repository_providers.dart';
 import 'package:my_home_inventory/features/search/domain/item_filter.dart';
 import 'package:my_home_inventory/features/search/domain/search_hit.dart';
 import 'package:my_home_inventory/features/spaces/application/move_target.dart';
 import 'package:my_home_inventory/features/spaces/application/spaces_providers.dart';
-import 'package:my_home_inventory/features/tags/data/tag_repository_providers.dart';
 
 /// 搜尋查詢字串（trim 後儲存；即時搜尋由 UI 端 debounce 250ms 後寫入）。
 final searchQueryProvider = NotifierProvider<SearchQueryNotifier, String>(
@@ -85,11 +83,6 @@ final searchResultsProvider = StreamProvider.autoDispose<List<SearchHit>>((
   return ref
       .watch(searchRepositoryProvider)
       .watchWithFilter(query, filter, now: now);
-});
-
-/// 篩選面板可勾選的標籤（作用中標籤，live query）。
-final availableTagsProvider = StreamProvider.autoDispose<List<Tag>>((Ref ref) {
-  return ref.watch(tagRepositoryProvider).watchActiveTags();
 });
 
 /// 位置篩選的候選節點：全部作用中節點（`listMoveTargets('')`）附根到

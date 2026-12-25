@@ -55,8 +55,3 @@ final itemTagsProvider = StreamProvider.autoDispose.family<List<Tag>, String>((
 ) {
   return ref.watch(tagRepositoryProvider).watchTagsOfItem(itemId);
 });
-
-/// 全部作用中標籤（live query；`TagManagerSheet` 的勾選清單）。
-final allTagsProvider = StreamProvider.autoDispose<List<Tag>>((Ref ref) {
-  return ref.watch(tagRepositoryProvider).watchActiveTags();
-});

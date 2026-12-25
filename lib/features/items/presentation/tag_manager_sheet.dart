@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:my_home_inventory/core/database/app_database.dart';
 import 'package:my_home_inventory/features/items/application/item_providers.dart';
 import 'package:my_home_inventory/features/tags/application/tag_actions_provider.dart';
+import 'package:my_home_inventory/features/tags/application/tag_providers.dart'
+    show activeTagsProvider;
 
 /// 「管理標籤」sheet（PRD §3.6 標籤區）：列出全部作用中標籤並以勾選
 /// 附加／移除（每次切換經 `TagRepository.attachTag`／`detachTag`，同
@@ -92,7 +94,7 @@ final class _TagManagerSheetState extends ConsumerState<TagManagerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final AsyncValue<List<Tag>> allTagsAsync = ref.watch(allTagsProvider);
+    final AsyncValue<List<Tag>> activeTagsAsync = ref.watch(activeTagsProvider);
     final AsyncValue<List<Tag>> itemTagsAsync = ref.watch(
       itemTagsProvider(widget.itemId),
     );
@@ -151,7 +153,7 @@ final class _TagManagerSheetState extends ConsumerState<TagManagerSheet> {
           Flexible(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 360),
-              child: allTagsAsync.when(
+              child: activeTagsAsync.when(
                 loading: () => const Padding(
                   padding: EdgeInsets.all(32),
                   child: CircularProgressIndicator(),

@@ -4,6 +4,7 @@ import 'package:my_home_inventory/core/database/app_database.dart';
 import 'package:my_home_inventory/core/database/fts/fts_sync.dart';
 import 'package:my_home_inventory/core/database/tables/enums.dart';
 import 'package:my_home_inventory/features/search/data/drift_search_repository.dart';
+import 'package:my_home_inventory/features/search/domain/item_filter.dart';
 import 'package:my_home_inventory/features/spaces/data/drift_node_repository.dart';
 
 import '../../helpers/fixed_clock.dart';
@@ -220,6 +221,43 @@ void main() {
 
       expect(await search.search(''), isEmpty);
       expect(await search.search('   '), isEmpty);
+    });
+  });
+
+  group('三路由去重（items_fts 殘留同一 item_id 的重複列）', () {
+    test('插入重複 items_fts 列後，LIKE／FTS／無查詢三路由同一 item 只出現一次', () async {
+      final db = createTestDatabase();
+      final search = DriftSearchRepository(db);
+      await _insertSpace(db, 's1', '客廳');
+      await _insertItem(db, 'i1', 's1', '護照套');
+      await rebuildItemsFts(db);
+      // 模擬索引殘留：手動插入同一 item_id 的第二列，且 location_path
+      // 不同——LIKE 路由的 SELECT DISTINCT 無法摺疊此兩列（值不同），
+      // 無查詢路由亦無 DISTINCT；keep-first 去重於 _rowsToHits 一處涵蓋。
+      await db.customStatement(
+        "INSERT INTO items_fts (item_id, name, notes, tag_names, location_path)"
+        " VALUES ('i1', '護照套', '', '', '舊位置 / 已改名')",
+      );
+
+      // LIKE 路由（2 字）：兩列 FTS 殘留皆帶出同一 item，去重後 1 筆。
+      final likeHits = await search.search('護照');
+      expect(likeHits, hasLength(1));
+      expect(likeHits.single.itemId, 'i1');
+
+      // FTS 路由（3 runes）：兩列皆 MATCH 命中，基底 GROUP BY 已去重，
+      // keep-first 為保險。
+      final ftsHits = await search.search('護照套');
+      expect(ftsHits, hasLength(1));
+      expect(ftsHits.single.itemId, 'i1');
+
+      // 無查詢路由（純篩選）。
+      final allHits = await search.searchWithFilter(
+        '',
+        const ItemFilter(),
+        now: DateTime.utc(2026, 1, 15),
+      );
+      expect(allHits, hasLength(1));
+      expect(allHits.single.itemId, 'i1');
     });
   });
 }

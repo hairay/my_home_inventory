@@ -6,6 +6,8 @@ import 'package:my_home_inventory/features/search/application/search_providers.d
 import 'package:my_home_inventory/features/search/domain/item_filter.dart';
 import 'package:my_home_inventory/features/spaces/application/move_target.dart';
 import 'package:my_home_inventory/features/spaces/presentation/node_picker_sheet.dart';
+import 'package:my_home_inventory/features/tags/application/tag_providers.dart'
+    show activeTagsProvider;
 
 /// 開啟搜尋篩選面板（modal bottom sheet；PRD §3 頁面 7）。
 ///
@@ -27,7 +29,7 @@ final class SearchFilterPanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ItemFilter filter = ref.watch(itemFilterProvider);
-    final AsyncValue<List<Tag>> tagsAsync = ref.watch(availableTagsProvider);
+    final AsyncValue<List<Tag>> tagsAsync = ref.watch(activeTagsProvider);
     final AsyncValue<List<MoveTarget>> targetsAsync = ref.watch(
       filterLocationTargetsProvider,
     );

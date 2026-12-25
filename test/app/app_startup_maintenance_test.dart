@@ -96,7 +96,12 @@ void main() {
       tester.element(find.byType(HomePage)),
       listen: false,
     );
-    // 失敗後 state 回復為「尚未執行」。
+    // 失敗後 state 轉為 AsyncError（與手動清理失敗一致，設定頁顯示
+    // 「上次清理未完成」；`.value` 為 null）。
+    expect(
+      container.read(lastMaintenanceProvider),
+      isA<AsyncError<MaintenanceSummary?>>(),
+    );
     expect(container.read(lastMaintenanceProvider).value, isNull);
   });
 }

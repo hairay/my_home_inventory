@@ -134,8 +134,9 @@ final maintenanceServiceProvider = Provider<MaintenanceService>((Ref ref) {
 /// * 執行中：`AsyncLoading`（設定頁顯示「清理中」）。
 /// * 成功：`AsyncData(summary)`——無論是啟動時自動或手動執行。
 /// * 手動執行失敗：`AsyncError`（UI 以 `ref.listen` 呈現 SnackBar）。
-/// * 啟動自動執行失敗：只經 [FlutterError.reportError] 上報並回復先前的
-///   狀態，不阻塞啟動、不讓 App 崩潰。
+/// * 啟動自動執行失敗：同樣轉為 `AsyncError`（設定頁「上次清理未完成」
+///   副標題覆蓋自動與手動兩種來源），例外另經 [FlutterError.reportError]
+///   上報（library: `maintenance`）；本方法**不拋出、不崩潰**，不阻塞啟動。
 final lastMaintenanceProvider =
     AsyncNotifierProvider<MaintenanceNotifier, MaintenanceSummary?>(
       MaintenanceNotifier.new,
@@ -152,14 +153,14 @@ final class MaintenanceNotifier extends AsyncNotifier<MaintenanceSummary?> {
   /// App 啟動時自動執行一次（由 App 根元件初始化時呼叫，背景執行、
   /// 不阻塞 UI）。重複呼叫為 no-op。
   ///
-  /// 失敗不拋出：例外經 [FlutterError.reportError] 上報
-  /// （library: `maintenance`），state 回復為執行前的值。
+  /// 失敗不拋出：state 轉為 [AsyncError]（與手動清理失敗一致，使設定頁
+  /// 「上次清理未完成」副標題覆蓋兩種來源），例外另經
+  /// [FlutterError.reportError] 上報（library: `maintenance`）。
   Future<void> runAtStartup() async {
     if (_startupRunStarted) {
       return;
     }
     _startupRunStarted = true;
-    final MaintenanceSummary? previousValue = state.value;
     state = const AsyncLoading<MaintenanceSummary?>();
     try {
       final MaintenanceSummary summary = await _purgeAndClean(
@@ -168,7 +169,7 @@ final class MaintenanceNotifier extends AsyncNotifier<MaintenanceSummary?> {
       state = AsyncData<MaintenanceSummary?>(summary);
     } catch (error, stackTrace) {
       if (state.isLoading) {
-        state = AsyncData<MaintenanceSummary?>(previousValue);
+        state = AsyncError<MaintenanceSummary?>(error, stackTrace);
       }
       FlutterError.reportError(
         FlutterErrorDetails(

@@ -391,6 +391,39 @@ void main() {
 
       await flushSnackBarTimer(tester);
     });
+
+    testWidgets('啟動清理失敗 → 副標題同樣顯示上次清理未完成（覆蓋自動來源）', (WidgetTester tester) async {
+      useTallSurface(tester);
+      final db = createTestDatabase();
+      addTearDown(() => disposeTreeBeforeClose(tester));
+      final List<FlutterErrorDetails> reported = <FlutterErrorDetails>[];
+      final FlutterExceptionHandler? original = FlutterError.onError;
+      FlutterError.onError = (FlutterErrorDetails details) {
+        reported.add(details);
+      };
+      addTearDown(() => FlutterError.onError = original);
+      final CountingTrashRepository repo = CountingTrashRepository()
+        ..purgeError = StateError('測試用：啟動清理失敗');
+
+      await pumpApp(
+        tester,
+        db: db,
+        overrides: <Override>[trashRepositoryProvider.overrideWithValue(repo)],
+      );
+      await openSettingsTab(tester);
+
+      // 啟動清理（自動來源）失敗：state 為 AsyncError → 副標題「上次清理
+      // 未完成」，與手動失敗同一呈現；App 不崩潰。
+      expect(find.text('上次清理未完成'), findsOneWidget);
+      expect(
+        reported.where(
+          (FlutterErrorDetails details) =>
+              details.library == 'maintenance' &&
+              details.exception is StateError,
+        ),
+        hasLength(1),
+      );
+    });
   });
 
   group('重建搜尋索引', () {
