@@ -1,5 +1,14 @@
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+
+/// Breakpoint separating mobile bottom bar from desktop NavigationRail shell
+/// (PRD v1.3 TC-PLAT-01).
+const double kDesktopBreakpoint = 1024.0;
+
+class _OpenSearchIntent extends Intent {
+  const _OpenSearchIntent();
+}
 
 /// App 底部殼：4 個分頁目的（首頁／空間／搜尋／設定，2 + 2）＋
 /// 中央浮動相機鍵。
@@ -23,6 +32,75 @@ class AppShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bool isDesktop =
+        MediaQuery.sizeOf(context).width > kDesktopBreakpoint;
+    if (isDesktop) {
+      return Shortcuts(
+        shortcuts: const <ShortcutActivator, Intent>{
+          SingleActivator(LogicalKeyboardKey.keyK, control: true):
+              _OpenSearchIntent(),
+          SingleActivator(LogicalKeyboardKey.keyK, meta: true):
+              _OpenSearchIntent(),
+        },
+        child: Actions(
+          actions: <Type, Action<Intent>>{
+            _OpenSearchIntent: CallbackAction<_OpenSearchIntent>(
+              onInvoke: (_OpenSearchIntent _) {
+                _onDestinationTapped(2);
+                return null;
+              },
+            ),
+          },
+          child: Focus(
+            autofocus: true,
+            child: Scaffold(
+              body: Row(
+                children: <Widget>[
+                  NavigationRail(
+                    key: const Key('shell_desktop_rail'),
+                    selectedIndex: navigationShell.currentIndex,
+                    onDestinationSelected: _onDestinationTapped,
+                    labelType: NavigationRailLabelType.all,
+                    leading: Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: FloatingActionButton(
+                        key: const Key('shell_capture_fab'),
+                        onPressed: () => context.push('/capture'),
+                        tooltip: '相機建檔',
+                        child: const Icon(Icons.photo_camera_outlined),
+                      ),
+                    ),
+                    destinations: const <NavigationRailDestination>[
+                      NavigationRailDestination(
+                        icon: Icon(Icons.home_outlined),
+                        label: Text('首頁'),
+                      ),
+                      NavigationRailDestination(
+                        icon: Icon(Icons.inventory_2_outlined),
+                        label: Text('空間'),
+                      ),
+                      NavigationRailDestination(
+                        icon: Icon(Icons.search_outlined),
+                        label: Text('搜尋'),
+                      ),
+                      NavigationRailDestination(
+                        icon: Icon(Icons.settings_outlined),
+                        label: Text('設定'),
+                      ),
+                    ],
+                  ),
+                  const VerticalDivider(width: 1),
+                  Expanded(child: navigationShell),
+                  const VerticalDivider(width: 1),
+                  const _DesktopQuickPanel(),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       body: navigationShell,
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
@@ -78,6 +156,37 @@ class AppShell extends StatelessWidget {
                 navigationShell: navigationShell,
                 onTap: _onDestinationTapped,
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Right-hand quick panel for wide desktop viewports (> 1024px).
+class _DesktopQuickPanel extends StatelessWidget {
+  const _DesktopQuickPanel();
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return SizedBox(
+      key: const Key('shell_desktop_sidebar'),
+      width: 260,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text('快速操作', style: textTheme.titleSmall),
+            const SizedBox(height: 12),
+            const ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.keyboard_outlined, size: 18),
+              title: Text('Ctrl / Cmd + K'),
+              subtitle: Text('切換至全域搜尋'),
             ),
           ],
         ),
