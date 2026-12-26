@@ -125,7 +125,7 @@ Future<void> openSettingsTab(WidgetTester tester) async {
 /// 拉高測試視窗（預設 800×600 放不下設定清單下半部：資料維護與佔位列），
 /// 使所有列都在可視範圍內。須於 pumpApp 之前呼叫。
 void useTallSurface(WidgetTester tester) {
-  tester.view.physicalSize = const Size(1080, 2400);
+  tester.view.physicalSize = const Size(800, 2400);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
 }
