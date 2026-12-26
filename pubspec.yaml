@@ -23,6 +23,7 @@ dependencies:
   timezone: ^0.11.0
   archive: ^4.8.0
   crypto: ^3.0.8
+  cryptography: ^2.9.0
 
 dev_dependencies:
   flutter_test:
