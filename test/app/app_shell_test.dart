@@ -163,7 +163,7 @@ void main() {
     expect(identical(before, after), isTrue);
   });
 
-  testWidgets('中央 FAB 點擊 → 進入 /capture 佔位頁，可返回首頁', (WidgetTester tester) async {
+  testWidgets('中央 FAB 點擊 → 進入 /capture 建檔頁，可返回首頁', (WidgetTester tester) async {
     final db = createTestDatabase();
     addTearDown(() => disposeTreeBeforeClose(tester));
     await pumpApp(tester, db: db);
@@ -172,7 +172,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(CapturePage), findsOneWidget);
-    expect(find.text('相機建檔'), findsOneWidget);
+    expect(find.text('拍照建檔與確認'), findsOneWidget);
 
     // AppBar 返回鍵（zh-TW 下 tooltip 已本地化，故直接找 BackButton）回到殼層。
     await tester.tap(find.byType(BackButton));
