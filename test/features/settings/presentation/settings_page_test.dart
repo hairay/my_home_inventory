@@ -515,8 +515,8 @@ void main() {
     });
   });
 
-  group('Phase 4 佔位列', () {
-    testWidgets('本機備份與 CSV/Excel 匯出匯入為停用列並標示「將於 Phase 4 提供」', (
+  group('Phase 4 備份與匯出入口', () {
+    testWidgets('本機備份可導向 /settings/backup；CSV/Excel 仍標示「將於 Phase 4 提供」', (
       WidgetTester tester,
     ) async {
       useTallSurface(tester);
@@ -526,20 +526,16 @@ void main() {
       await openSettingsTab(tester);
 
       expect(find.text('本機備份'), findsOneWidget);
+      expect(find.byKey(const Key('settings_tile_backup')), findsOneWidget);
       expect(find.text('CSV/Excel 匯出匯入'), findsOneWidget);
-      expect(find.text('將於 Phase 4 提供'), findsNWidgets(2));
-      for (final Key key in <Key>[
-        const Key('settings_placeholder_backup'),
-        const Key('settings_placeholder_export'),
-      ]) {
-        final Finder tile = find.descendant(
-          of: find.byKey(key),
-          matching: find.byType(ListTile),
-        );
-        expect(tile, findsOneWidget);
-        expect(tester.widget<ListTile>(tile).enabled, isFalse);
-        expect(tester.widget<ListTile>(tile).onTap, isNull);
-      }
+      expect(find.text('將於 Phase 4 提供'), findsOneWidget);
+      final Finder tile = find.descendant(
+        of: find.byKey(const Key('settings_placeholder_export')),
+        matching: find.byType(ListTile),
+      );
+      expect(tile, findsOneWidget);
+      expect(tester.widget<ListTile>(tile).enabled, isFalse);
+      expect(tester.widget<ListTile>(tile).onTap, isNull);
       // 不再出現 P2-6 佔位文案。
       expect(find.text('將於 P2-6 實作'), findsNothing);
     });

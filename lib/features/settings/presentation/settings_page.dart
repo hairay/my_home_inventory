@@ -73,10 +73,13 @@ final class SettingsPage extends ConsumerWidget {
             onRebuild: () => _confirmAndRebuildIndex(context, ref),
           ),
           const _SectionHeader(title: '備份與匯出'),
-          const _PlaceholderTile(
-            key: Key('settings_placeholder_backup'),
-            icon: Icons.archive_outlined,
-            title: '本機備份',
+          ListTile(
+            key: const Key('settings_tile_backup'),
+            leading: const Icon(Icons.archive_outlined),
+            title: const Text('本機備份'),
+            subtitle: const Text('未加密 ZIP（含 SHA-256 校驗）'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push('/settings/backup'),
           ),
           const _PlaceholderTile(
             key: Key('settings_placeholder_export'),
