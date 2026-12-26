@@ -9,9 +9,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:my_home_inventory/core/constants.dart';
 import 'package:my_home_inventory/core/database/app_database.dart';
+import 'package:my_home_inventory/core/interfaces/capability_interfaces.dart';
 import 'package:my_home_inventory/core/interfaces/notification_service.dart';
 import 'package:my_home_inventory/core/interfaces/preferences_store.dart';
 import 'package:my_home_inventory/core/services/flutter_local_notification_service.dart';
+import 'package:my_home_inventory/core/services/local_barcode_service.dart';
+import 'package:my_home_inventory/core/services/local_ocr_service.dart';
 import 'package:my_home_inventory/core/services/shared_preferences_store.dart';
 import 'package:my_home_inventory/core/utils/clock.dart';
 
@@ -49,6 +52,17 @@ final preferencesStoreProvider = FutureProvider<PreferencesStore>((ref) async {
 /// 不觸碰 platform channel。
 final notificationServiceProvider = Provider<NotificationService>((ref) {
   return FlutterLocalNotificationService(clock: ref.watch(clockProvider));
+});
+
+/// 裝置端 OCR 能力介面（預設委派 `DateOcrParser`，平台 OCR 引擎可透過
+/// provider override 注入）。
+final ocrServiceProvider = Provider<OcrService>((ref) {
+  return const LocalOcrService();
+});
+
+/// 裝置端條碼掃描能力介面（平台掃描引擎可透過 provider override 注入）。
+final barcodeServiceProvider = Provider<BarcodeService>((ref) {
+  return const LocalBarcodeService();
 });
 
 // 各 Repository 的 provider 依功能放置於 `lib/features/<f>/data/`

@@ -88,6 +88,8 @@ class DriftItemRepository implements ItemRepository {
           price: firstLot.price,
           purchaseDate: firstLot.purchaseDate,
           expiryDate: firstLot.expiryDate,
+          expiryNeedsConfirm: firstLot.expiryNeedsConfirm,
+          ocrConfidence: firstLot.ocrConfidence,
           createdAt: now,
         );
       }
