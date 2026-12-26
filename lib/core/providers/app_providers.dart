@@ -12,6 +12,7 @@ import 'package:my_home_inventory/core/database/app_database.dart';
 import 'package:my_home_inventory/core/interfaces/capability_interfaces.dart';
 import 'package:my_home_inventory/core/interfaces/notification_service.dart';
 import 'package:my_home_inventory/core/interfaces/preferences_store.dart';
+import 'package:my_home_inventory/core/services/backup_service.dart';
 import 'package:my_home_inventory/core/services/flutter_local_notification_service.dart';
 import 'package:my_home_inventory/core/services/local_barcode_service.dart';
 import 'package:my_home_inventory/core/services/local_ocr_service.dart';
@@ -63,6 +64,11 @@ final ocrServiceProvider = Provider<OcrService>((ref) {
 /// 裝置端條碼掃描能力介面（平台掃描引擎可透過 provider override 注入）。
 final barcodeServiceProvider = Provider<BarcodeService>((ref) {
   return const LocalBarcodeService();
+});
+
+/// 本機 ZIP 備份與驗證還原服務（PRD v1.3 §6.3）。
+final backupServiceProvider = Provider<BackupService>((ref) {
+  return BackupService(clock: ref.watch(clockProvider));
 });
 
 // 各 Repository 的 provider 依功能放置於 `lib/features/<f>/data/`
