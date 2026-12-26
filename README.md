@@ -1,9 +1,9 @@
 # my_home_inventory
 
 居家物品與效期管理 App（離線優先；Android / iOS 為主，預留桌面擴充）。
-目前處於 **Phase 1（資料庫與核心邏輯）與 Phase 2（主要 UI、搜尋、標籤、最近刪除與每日提醒）已完成** 的狀態。
+目前處於 **Phase 1–4 核心與 Phase 5 桌面佈局／同步邏輯已完成** 的狀態（原生相機／ML Kit、雲端 OAuth 上傳與 Supabase 後端待實機／憑證接入）。
 
-## 目前狀態：Phase 1 / Phase 2 已完成範圍
+## 目前狀態：已完成範圍
 
 * **Drift schema v1**：10 張核心表 + `items_fts`（FTS5 `trigram`）+ 軟刪除 trigger，
   以 `lib/core/database/schema_sql.dart` 經 SQLite 驗證的 DDL 建庫（未用 `m.createAll()`），
@@ -28,8 +28,17 @@
   搜尋與篩選面板、標籤管理、最近刪除批次還原、設定頁、每日彙整通知與 Android
   `BootReceiver` 開機重排。
 
-尚未開始：Phase 3 相機／OCR 整合、Phase 4 備份與匯出、Phase 5 進階功能
-（`lib/features/camera_capture/` 目前僅為佔位頁）。
+* **相機建檔與條碼快取（Phase 3 核心）**：`LocalOcrService` / `LocalBarcodeService`（可注入原生引擎）、
+  `DriftBarcodeCacheRepository` 與 `BarcodeLookupCoordinator`（`USER` 覆寫離線優先，TC-BAR-01）、
+  `HttpBarcodeLookupService`（Open Food Facts / Open Library）、`/capture` 單拍建檔與人工確認頁。
+* **備份、加密、匯出與合併（Phase 4 核心）**：`BackupService`（`VACUUM INTO` + `media/` + `manifest.json` SHA-256
+  與暫存目錄 `PRAGMA integrity_check`，TC-BKP-01～03）、`EncryptedBackupService`（`Argon2id` + `AES-256-GCM`，
+  TC-BKP-04）、`/settings/backup` 頁面、30 天未備份判定、`CsvInventoryService` 匯出匯入與 `mergeDuplicateItems`。
+* **跨平台與同步核心（Phase 5 核心）**：桌面寬螢幕（`> 1024px`）`NavigationRail` 三欄佈局與 `Ctrl/Cmd+K`
+  （TC-PLAT-01）、欄位級 LWW 合併與冪等 `LOT_QTY_DELTA` 引擎（TC-SYNC-01～02）。
+
+尚待實機／外部服務接入：原生相機與 ML Kit / Apple Vision、Google Drive / iCloud 雲端上傳、
+Supabase 家庭同步與 RLS（TC-AUTH-01）、PDF 報表／去背／NFC／BYOK AI 與 Sprint 0 實拍 OCR 基準測試。
 
 ## 目錄結構（feature-first Clean Architecture）
 
