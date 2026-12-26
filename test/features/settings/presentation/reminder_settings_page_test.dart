@@ -61,6 +61,14 @@ final class _FailingSaveStore implements PreferencesStore {
   Future<void> saveReminderSettings(ReminderSettings s) async {
     throw StateError('模擬磁碟寫入失敗');
   }
+
+  @override
+  Future<DateTime?> loadLastBackupAt() => _inner.loadLastBackupAt();
+
+  @override
+  Future<void> saveLastBackupAt(DateTime? timestamp) async {
+    throw StateError('模擬磁碟寫入失敗');
+  }
 }
 
 const Map<String, Object> _kSavedSettings = <String, Object>{

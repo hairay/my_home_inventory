@@ -27,6 +27,7 @@ class SharedPreferencesStore implements PreferencesStore {
   static const String _kReminderEnabled = 'settings.reminder.enabled';
   static const String _kReminderHour = 'settings.reminder.hour';
   static const String _kReminderMinute = 'settings.reminder.minute';
+  static const String _kLastBackupAtMs = 'settings.backup.last_at_ms';
 
   @override
   Future<FieldVisibility> loadFieldVisibility() async {
@@ -93,6 +94,27 @@ class SharedPreferencesStore implements PreferencesStore {
     await _prefs.setBool(_kReminderEnabled, s.enabled);
     await _prefs.setInt(_kReminderHour, s.hour);
     await _prefs.setInt(_kReminderMinute, s.minute);
+  }
+
+  @override
+  Future<DateTime?> loadLastBackupAt() async {
+    final int? epochMs = _intOrNull(_kLastBackupAtMs);
+    if (epochMs == null || epochMs < 0) {
+      return null;
+    }
+    return DateTime.fromMillisecondsSinceEpoch(epochMs, isUtc: true);
+  }
+
+  @override
+  Future<void> saveLastBackupAt(DateTime? timestamp) async {
+    if (timestamp == null) {
+      await _prefs.remove(_kLastBackupAtMs);
+      return;
+    }
+    await _prefs.setInt(
+      _kLastBackupAtMs,
+      timestamp.toUtc().millisecondsSinceEpoch,
+    );
   }
 
   /// 讀取字串值；儲存值型別不符時回傳 null（`getString` 對錯型值會拋

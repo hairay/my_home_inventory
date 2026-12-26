@@ -13,10 +13,12 @@ import 'package:my_home_inventory/core/interfaces/capability_interfaces.dart';
 import 'package:my_home_inventory/core/interfaces/notification_service.dart';
 import 'package:my_home_inventory/core/interfaces/preferences_store.dart';
 import 'package:my_home_inventory/core/services/backup_service.dart';
+import 'package:my_home_inventory/core/services/encrypted_backup_service.dart';
 import 'package:my_home_inventory/core/services/flutter_local_notification_service.dart';
 import 'package:my_home_inventory/core/services/local_barcode_service.dart';
 import 'package:my_home_inventory/core/services/local_ocr_service.dart';
 import 'package:my_home_inventory/core/services/shared_preferences_store.dart';
+import 'package:my_home_inventory/core/services/system_image_picker_service.dart';
 import 'package:my_home_inventory/core/utils/clock.dart';
 
 /// 注入式時間來源；正式環境為 [SystemClock]，測試可覆寫為固定時間。
@@ -66,9 +68,21 @@ final barcodeServiceProvider = Provider<BarcodeService>((ref) {
   return const LocalBarcodeService();
 });
 
+/// 影像來源選擇介面（相機／相簿；測試可 override 假實作）。
+final imagePickerServiceProvider = Provider<ImagePickerService>((ref) {
+  return SystemImagePickerService();
+});
+
 /// 本機 ZIP 備份與驗證還原服務（PRD v1.3 §6.3）。
 final backupServiceProvider = Provider<BackupService>((ref) {
   return BackupService(clock: ref.watch(clockProvider));
+});
+
+/// 加密備份服務（Argon2id + AES-256-GCM AEAD，PRD v1.3 §6.3）。
+final encryptedBackupServiceProvider = Provider<EncryptedBackupService>((ref) {
+  return EncryptedBackupService(
+    backupService: ref.watch(backupServiceProvider),
+  );
 });
 
 // 各 Repository 的 provider 依功能放置於 `lib/features/<f>/data/`

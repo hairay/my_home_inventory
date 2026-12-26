@@ -4,7 +4,9 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:my_home_inventory/core/constants.dart';
 import 'package:my_home_inventory/core/database/app_database.dart';
+import 'package:my_home_inventory/core/providers/app_providers.dart';
 import 'package:my_home_inventory/core/providers/settings_providers.dart';
+import 'package:my_home_inventory/core/utils/backup_reminder.dart';
 import 'package:my_home_inventory/features/settings/application/index_rebuild_provider.dart';
 import 'package:my_home_inventory/features/settings/application/maintenance_provider.dart';
 import 'package:my_home_inventory/features/settings/presentation/settings_labels.dart';
@@ -73,18 +75,14 @@ final class SettingsPage extends ConsumerWidget {
             onRebuild: () => _confirmAndRebuildIndex(context, ref),
           ),
           const _SectionHeader(title: '備份與匯出'),
+          _BackupTile(onTap: () => context.push('/settings/backup')),
           ListTile(
-            key: const Key('settings_tile_backup'),
-            leading: const Icon(Icons.archive_outlined),
-            title: const Text('本機備份'),
-            subtitle: const Text('未加密 ZIP（含 SHA-256 校驗）'),
+            key: const Key('settings_tile_export'),
+            leading: const Icon(Icons.table_view_outlined),
+            title: const Text('CSV/Excel 匯出匯入'),
+            subtitle: const Text('CSV 匯出、匯入預覽與重複物品合併'),
             trailing: const Icon(Icons.chevron_right),
-            onTap: () => context.push('/settings/backup'),
-          ),
-          const _PlaceholderTile(
-            key: Key('settings_placeholder_export'),
-            icon: Icons.table_view_outlined,
-            title: 'CSV/Excel 匯出匯入',
+            onTap: () => context.push('/settings/export'),
           ),
           const SizedBox(height: 16),
         ],
@@ -335,20 +333,30 @@ final class _IndexRebuildTile extends ConsumerWidget {
   }
 }
 
-/// Phase 4 才提供的功能佔位列（停用狀態，文案明確）。
-final class _PlaceholderTile extends StatelessWidget {
-  const _PlaceholderTile({super.key, required this.icon, required this.title});
+/// 「本機備份」列：摘要顯示上次備份時間與 30 天未備份提醒。
+final class _BackupTile extends ConsumerWidget {
+  const _BackupTile({required this.onTap});
 
-  final IconData icon;
-  final String title;
+  final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final DateTime now = ref.watch(clockProvider).now();
+    final String subtitle = ref
+        .watch(lastBackupAtProvider)
+        .when(
+          data: (DateTime? lastBackupAt) =>
+              backupReminderLabel(lastBackupAt: lastBackupAt, now: now),
+          loading: () => '未加密 ZIP 或密碼加密備份（.mhibkp）',
+          error: (Object error, StackTrace stackTrace) => '載入備份狀態失敗',
+        );
     return ListTile(
-      enabled: false,
-      leading: Icon(icon),
-      title: Text(title),
-      subtitle: const Text('將於 Phase 4 提供'),
+      key: const Key('settings_tile_backup'),
+      leading: const Icon(Icons.archive_outlined),
+      title: const Text('本機備份'),
+      subtitle: Text(subtitle),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: onTap,
     );
   }
 }

@@ -1,5 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     android:installLocation="internalOnly">
+    <!-- 相機權限（供拍照建檔使用；Android 系統相簿使用 Photo Picker，不需廣域儲存權限）。 -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <!-- 通知權限（Android 13+ 執行期請求，App 層另於設定頁／啟動時以
          flutter_local_notifications 的 requestNotificationsPermission 請求）。
          flutter_local_notifications 的外掛 manifest 已含此宣告，此處明列以

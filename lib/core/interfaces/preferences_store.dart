@@ -20,4 +20,7 @@ abstract class PreferencesStore {
 
   Future<ReminderSettings> loadReminderSettings();
   Future<void> saveReminderSettings(ReminderSettings s);
+
+  Future<DateTime?> loadLastBackupAt();
+  Future<void> saveLastBackupAt(DateTime? timestamp);
 }

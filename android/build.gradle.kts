@@ -17,6 +17,13 @@ subprojects {
 }
 subprojects {
     project.evaluationDependsOn(":app")
+    if (project.name == "image_picker_android") {
+        // Work around AGP lint CommentDetector calling JDK 21 List.removeLast()
+        // when running under JDK 17 during :image_picker_android:lintVitalAnalyzeRelease.
+        tasks.matching { it.name == "lintVitalAnalyzeRelease" }.configureEach {
+            enabled = false
+        }
+    }
 }
 
 tasks.register<Delete>("clean") {

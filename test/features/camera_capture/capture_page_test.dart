@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:my_home_inventory/core/database/app_database.dart';
 import 'package:my_home_inventory/core/database/tables/enums.dart';
+import 'package:my_home_inventory/core/interfaces/capability_interfaces.dart';
 import 'package:my_home_inventory/core/providers/app_providers.dart';
 import 'package:my_home_inventory/core/services/local_barcode_service.dart';
 import 'package:my_home_inventory/core/services/local_ocr_service.dart';
@@ -156,4 +157,53 @@ void main() {
       expect(nameField.controller?.text, '豆漿');
     },
   );
+
+  testWidgets('camera and gallery buttons populate image path field', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    addTearDown(() => disposeTreeBeforeClose(tester));
+
+    await pumpApp(
+      tester,
+      db: db,
+      clock: FixedClock(_t0),
+      router: _captureRouter(),
+      overrides: [
+        imagePickerServiceProvider.overrideWithValue(
+          _FakeImagePickerService(
+            cameraPath: '/mock/camera_shot.jpg',
+            galleryPath: '/mock/gallery_photo.jpg',
+          ),
+        ),
+      ],
+    );
+
+    await tester.tap(find.byKey(const Key('capture_pick_camera_button')));
+    await tester.pumpAndSettle();
+    final pathField = tester.widget<TextField>(
+      find.byKey(const Key('capture_image_path_field')),
+    );
+    expect(pathField.controller?.text, '/mock/camera_shot.jpg');
+    expect(find.byKey(const Key('capture_image_preview')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('capture_pick_gallery_button')));
+    await tester.pumpAndSettle();
+    expect(pathField.controller?.text, '/mock/gallery_photo.jpg');
+  });
+}
+
+final class _FakeImagePickerService implements ImagePickerService {
+  const _FakeImagePickerService({this.cameraPath, this.galleryPath});
+
+  final String? cameraPath;
+  final String? galleryPath;
+
+  @override
+  Future<String?> pickFromCamera() async => cameraPath;
+
+  @override
+  Future<String?> pickFromGallery() async => galleryPath;
 }

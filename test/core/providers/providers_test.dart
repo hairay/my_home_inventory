@@ -68,6 +68,13 @@ class DelayedStore implements PreferencesStore {
   @override
   Future<void> saveReminderSettings(ReminderSettings s) =>
       _inner.saveReminderSettings(s);
+
+  @override
+  Future<DateTime?> loadLastBackupAt() => _inner.loadLastBackupAt();
+
+  @override
+  Future<void> saveLastBackupAt(DateTime? timestamp) =>
+      _inner.saveLastBackupAt(timestamp);
 }
 
 /// 載入正常、保存一律拋錯的假偏好儲存，驗證持久化失敗會向上傳播。
@@ -103,6 +110,14 @@ class FailingSaveStore implements PreferencesStore {
 
   @override
   Future<void> saveReminderSettings(ReminderSettings s) async {
+    throw StateError('模擬磁碟寫入失敗');
+  }
+
+  @override
+  Future<DateTime?> loadLastBackupAt() async => null;
+
+  @override
+  Future<void> saveLastBackupAt(DateTime? timestamp) async {
     throw StateError('模擬磁碟寫入失敗');
   }
 }

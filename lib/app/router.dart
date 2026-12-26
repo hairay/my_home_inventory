@@ -8,6 +8,7 @@ import 'package:my_home_inventory/features/home/presentation/home_page.dart';
 import 'package:my_home_inventory/features/items/presentation/item_detail_page.dart';
 import 'package:my_home_inventory/features/search/presentation/search_page.dart';
 import 'package:my_home_inventory/features/settings/presentation/backup_page.dart';
+import 'package:my_home_inventory/features/settings/presentation/export_import_page.dart';
 import 'package:my_home_inventory/features/settings/presentation/field_visibility_page.dart';
 import 'package:my_home_inventory/features/settings/presentation/reminder_settings_page.dart';
 import 'package:my_home_inventory/features/settings/presentation/settings_page.dart';
@@ -104,6 +105,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/settings/backup',
         builder: (BuildContext context, GoRouterState state) =>
             const BackupPage(),
+      ),
+      GoRoute(
+        path: '/settings/export',
+        builder: (BuildContext context, GoRouterState state) =>
+            const ExportImportPage(),
       ),
       GoRoute(
         path: '/settings/reminders',

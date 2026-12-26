@@ -35,3 +35,12 @@ abstract class NfcService {
   Future<String?> readTagUid();
   Future<void> writeDeepLink(String uri);
 }
+
+/// Platform-agnostic image picking contract for camera capture and gallery selection.
+abstract class ImagePickerService {
+  /// Returns the selected local file path, or `null` if cancelled by the user.
+  Future<String?> pickFromCamera();
+
+  /// Returns the selected local file path, or `null` if cancelled by the user.
+  Future<String?> pickFromGallery();
+}

@@ -93,3 +93,25 @@ final reminderSettingsProvider =
     AsyncNotifierProvider<ReminderSettingsNotifier, ReminderSettings>(
       ReminderSettingsNotifier.new,
     );
+
+/// 上次成功建立備份的 UTC 時間（供 30 天未備份提醒使用，PRD v1.3 US-10）。
+class LastBackupAtNotifier extends AsyncNotifier<DateTime?> {
+  @override
+  Future<DateTime?> build() async {
+    final store = await ref.watch(preferencesStoreProvider.future);
+    return store.loadLastBackupAt();
+  }
+
+  Future<void> set(DateTime? timestamp) async {
+    await future;
+    final DateTime? utc = timestamp?.toUtc();
+    state = AsyncData(utc);
+    final store = await ref.read(preferencesStoreProvider.future);
+    await store.saveLastBackupAt(utc);
+  }
+}
+
+final lastBackupAtProvider =
+    AsyncNotifierProvider<LastBackupAtNotifier, DateTime?>(
+      LastBackupAtNotifier.new,
+    );

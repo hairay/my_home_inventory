@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -40,6 +43,8 @@ final class _CapturePageState extends ConsumerState<CapturePage> {
   String? _nameError;
   String? _quantityError;
   String? _nodeError;
+  bool _pickingImage = false;
+  String? _pickedImagePath;
 
   @override
   void dispose() {
@@ -49,6 +54,57 @@ final class _CapturePageState extends ConsumerState<CapturePage> {
     _nameController.dispose();
     _quantityController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickImage({required bool fromCamera}) async {
+    if (_pickingImage) return;
+    setState(() => _pickingImage = true);
+    try {
+      final picker = ref.read(imagePickerServiceProvider);
+      final String? path = fromCamera
+          ? await picker.pickFromCamera()
+          : await picker.pickFromGallery();
+      if (!mounted || path == null || path.trim().isEmpty) return;
+      final trimmed = path.trim();
+      setState(() {
+        _pickedImagePath = trimmed;
+        _imagePathController.text = trimmed;
+      });
+    } on PlatformException catch (error, stackTrace) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stackTrace,
+          library: 'capture_image_picker',
+          context: ErrorDescription(fromCamera ? '開啟相機失敗' : '開啟相簿失敗'),
+        ),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            fromCamera
+                ? '無法開啟相機，請確認相機權限設定：${error.message ?? error.code}'
+                : '無法開啟相簿：${error.message ?? error.code}',
+          ),
+        ),
+      );
+    } catch (error, stackTrace) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stackTrace,
+          library: 'capture_image_picker',
+          context: ErrorDescription(fromCamera ? '拍照失敗' : '選擇照片失敗'),
+        ),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(fromCamera ? '拍照失敗，請稍後再試' : '選擇照片失敗，請稍後再試')),
+      );
+    } finally {
+      if (mounted) setState(() => _pickingImage = false);
+    }
   }
 
   Future<void> _analyzeImage() async {
@@ -153,11 +209,76 @@ final class _CapturePageState extends ConsumerState<CapturePage> {
           _SectionCard(
             title: '1. 影像辨識',
             children: <Widget>[
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  FilledButton.tonalIcon(
+                    key: const Key('capture_pick_camera_button'),
+                    onPressed: _pickingImage
+                        ? null
+                        : () => _pickImage(fromCamera: true),
+                    icon: const Icon(Icons.photo_camera_outlined),
+                    label: const Text('拍照'),
+                  ),
+                  OutlinedButton.icon(
+                    key: const Key('capture_pick_gallery_button'),
+                    onPressed: _pickingImage
+                        ? null
+                        : () => _pickImage(fromCamera: false),
+                    icon: const Icon(Icons.photo_library_outlined),
+                    label: const Text('從相簿選擇'),
+                  ),
+                ],
+              ),
+              if (_pickedImagePath != null) ...<Widget>[
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: SizedBox(
+                    height: 140,
+                    child: Image.file(
+                      File(_pickedImagePath!),
+                      key: const Key('capture_image_preview'),
+                      fit: BoxFit.cover,
+                      errorBuilder:
+                          (
+                            BuildContext context,
+                            Object error,
+                            StackTrace? stackTrace,
+                          ) => Container(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .surfaceContainerHighest,
+                            alignment: Alignment.center,
+                            child: const Text('已選擇影像（無法顯示預覽）'),
+                          ),
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
               TextField(
                 key: const Key('capture_image_path_field'),
                 controller: _imagePathController,
-                decoration: const InputDecoration(
-                  labelText: '影像路徑（供 OcrService / BarcodeService 讀取）',
+                onChanged: (String value) {
+                  final trimmed = value.trim();
+                  if (trimmed.isEmpty && _pickedImagePath != null) {
+                    setState(() => _pickedImagePath = null);
+                  }
+                },
+                decoration: InputDecoration(
+                  labelText: '影像路徑（可拍照、從相簿選擇或手動輸入）',
+                  suffixIcon: _imagePathController.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: '清除影像路徑',
+                          icon: const Icon(Icons.clear),
+                          onPressed: () {
+                            _imagePathController.clear();
+                            setState(() => _pickedImagePath = null);
+                          },
+                        ),
                 ),
               ),
               const SizedBox(height: 8),

@@ -36,4 +36,10 @@ final class ThrowingPreferencesStore implements PreferencesStore {
 
   @override
   Future<void> saveReminderSettings(ReminderSettings s) async {}
+
+  @override
+  Never loadLastBackupAt() => _fail();
+
+  @override
+  Future<void> saveLastBackupAt(DateTime? timestamp) async {}
 }
