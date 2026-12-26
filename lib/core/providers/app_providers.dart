@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -17,6 +18,7 @@ import 'package:my_home_inventory/core/services/encrypted_backup_service.dart';
 import 'package:my_home_inventory/core/services/flutter_local_notification_service.dart';
 import 'package:my_home_inventory/core/services/local_barcode_service.dart';
 import 'package:my_home_inventory/core/services/local_ocr_service.dart';
+import 'package:my_home_inventory/core/services/mlkit_recognition_service.dart';
 import 'package:my_home_inventory/core/services/shared_preferences_store.dart';
 import 'package:my_home_inventory/core/services/system_image_picker_service.dart';
 import 'package:my_home_inventory/core/utils/clock.dart';
@@ -57,14 +59,21 @@ final notificationServiceProvider = Provider<NotificationService>((ref) {
   return FlutterLocalNotificationService(clock: ref.watch(clockProvider));
 });
 
-/// 裝置端 OCR 能力介面（預設委派 `DateOcrParser`，平台 OCR 引擎可透過
-/// provider override 注入）。
+/// 裝置端 OCR 能力介面（Android 預設注入 Google ML Kit 繁中辨識；
+/// 其他平台與測試可透過 provider override 注入）。
 final ocrServiceProvider = Provider<OcrService>((ref) {
+  if (!kIsWeb && Platform.isAndroid) {
+    return const LocalOcrService(textExtractor: extractTextWithMlKit);
+  }
   return const LocalOcrService();
 });
 
-/// 裝置端條碼掃描能力介面（平台掃描引擎可透過 provider override 注入）。
+/// 裝置端條碼掃描能力介面（Android 預設注入 Google ML Kit；
+/// 其他平台與測試可透過 provider override 注入）。
 final barcodeServiceProvider = Provider<BarcodeService>((ref) {
+  if (!kIsWeb && Platform.isAndroid) {
+    return const LocalBarcodeService(scanner: scanBarcodesWithMlKit);
+  }
   return const LocalBarcodeService();
 });
 

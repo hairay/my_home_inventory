@@ -48,6 +48,10 @@ android {
             // Release 目前沿用 debug signing，僅供本機 flutter run --release
             // 驗證；正式發布前必須改為正式的 signingConfig。
             signingConfig = signingConfigs.getByName("debug")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 }
@@ -56,6 +60,8 @@ dependencies {
     // 與 flutter_local_notifications 23.2.0 的 plugin module 使用相同版本
     // （其 android/build.gradle.kts 為 desugar_jdk_libs 2.1.4）。
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // Bundle Google ML Kit Chinese OCR model for TextRecognitionScript.chinese.
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
 }
 
 kotlin {
